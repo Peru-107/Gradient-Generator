@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gradii-v6';
+const CACHE_NAME = 'gradii-v7';
 const CORE_ASSETS = [
   './',
   './index.html',
