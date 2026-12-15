@@ -161,6 +161,25 @@ Chosen from an interactive preview of four directions; all four shipped as theme
 97. ✅ **Done** — **Better glass**: panes with bevel, frost and sheen; bubbles with magnification, caustic and specular highlight; quantity sliders. Prism Light removed.
 98. ✅ **Done** — **Move objects** (✥ on the wallpaper preview): drag, resize, rotate, pinch, add, duplicate, delete, reset; pin to stop an object drifting in the live wallpaper.
 
+## Phase 9 — One-stop studio (from a teardown of Murmur, Pryzm, ASCII Magic, CTA.gallery, Supahero, ScreensDesign)
+
+99. ✅ **Done** — **GPU engine (WebGL 1, works in iPad/iPhone Safari)** and a **Signature** category of 8 shader wallpapers: Vortex, Molten, Glass Reeds (free); Satin, Marble, Polar Lights, Iridescent, Caustics (Pro). Falls back to a 2D color field without WebGL.
+100. ✅ **Done** — **GPU post effects in all three studios**: Stylize (ASCII with original / terminal / ink-on-paper colors, Pixels, Dither, Halftone print), Tone (brightness, contrast, saturation, hue shift, posterize), Chromatic split.
+101. ✅ **Done** — **Your photo as a wallpaper** (Wallpaper › Photo, or Extract › "Use as wallpaper"): cover-fit, zoom and slow drift, palette taken from the photo; every effect, Stylize and the live video work on it. Stays in memory only.
+102. ✅ **Done** — **Save in one sentence**: under the save buttons, a line says exactly what you'll get ("Saves Molten at 1170×2532 — a still image, or a 10 s video at 60 fps…"). Speed is described in words (Drifting, Calm, Lively, Brisk, Restless).
+103. ✅ **Done** — **Pro paywall redesign**: live preview cards of Pro styles in your colors, one clear "Unlock Pro for ₹39" button, "once · no subscription", "Continue for free", license key tucked under "Have a license key?".
+104. ✅ **Done** — **Save to Photos on iPhone/iPad**: images and videos open the Share sheet ("Save Image"/"Save Video" go to Photos, not Files); after a long video render a "Save to Photos" button appears.
+105. ✅ **Fixed** — the wallpaper preview canvas could stay at the browser's 300×150 default and be stretched; it now follows its displayed size.
+
+### Next, from the same teardown (not built yet)
+- **Code export** (Murmur): copy a live background as an HTML/CSS snippet or a React component.
+- **Hero / CTA builder** (Supahero, CTA.gallery): put a headline, sub-line and button over any gradient or wallpaper, with CTA copy tips built in; export PNG or HTML.
+- **App Store screenshot maker** (ScreensDesign): device frame + caption on your gradient, at the exact App Store sizes.
+- **More Pryzm-style layers**: patterns (plaid, grid), light (god rays, spotlight), particles (snow, confetti, dust), wave displace.
+- **Cursor / touch reactions** on the live preview (Murmur): ripple, lens, swirl, repel.
+- **Text overlay** on wallpapers.
+- **Inspiration gallery** of ready-made looks across all studios.
+
 ## The big one
 
 49. **Community gallery** (Supabase-backed) — browse, like, and remix other users' saved designs. The one feature here that's a real backend build, not a static-app addition — deliberately sequenced after everything else, per earlier discussion.

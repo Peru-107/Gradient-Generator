@@ -241,3 +241,34 @@ Effects for all three studios come from one list, `FX_CHIPS`, rendered as
 chips by `syncFxPanel(studio)`; state is `gradientState.fx`,
 `meshState.fx` and `wallpaperState.effects`, all shaped like
 `WP_FX_DEFAULT`, applied by `wpApplyEffects(ctx, w, h, fx, t, env)`.
+
+## GPU engine (WebGL) — shader styles and post effects
+
+One shared WebGL 1 context (`wpGL()`, state in `WPGL`) renders into an
+offscreen canvas that is copied onto the normal 2D canvases, so shader
+styles and GPU effects go through the same preview / PNG / video pipeline
+as everything else. GLSL ES 1.0 only (Safari). Rules:
+- Shader styles are `draw: wpGLStyle('<look>')` entries in `WP_STYLES`
+  (category `shader`, shown as "Signature"); the fragment bodies live in
+  `WPGL_LOOKS` and get `WPGL_HEAD` (simplex `snoise`, `fbm`, `pal`/`palAll`
+  palette helpers, `u_p`/`u_q` knobs) prepended.
+- Post effects (`fx.stylize`, `fx.tone`, `fx.chroma`) run in `wpGLPost`,
+  called from `wpApplyEffects` after textures and before vignette/grain.
+- The GL canvas only ever grows; each draw uses a W×H viewport and
+  `wpGLBlit` copies that bottom-left rectangle out. Don't resize it per
+  draw — thumbnails, paywall cards and the preview all share it per frame.
+- Never name a GLSL variable after a built-in (`dot`, `length`…): it
+  shadows the function and the shader fails to compile.
+- Without WebGL (or after context loss) shader styles fall back to
+  `wpColorField` and post effects are skipped — keep it that way.
+- Headless test Chromium needs `--use-gl=swiftshader --enable-webgl
+  --ignore-gpu-blocklist --enable-unsafe-swiftshader`; frame times there
+  are CPU-bound and say nothing about real devices.
+
+The wallpaper photo base (`wpPhoto`, style `photo`) is memory-only: never
+put it in links or storage; `normalizeWallpaperState` drops back to
+`glMolten` when a restored state points at `photo` with no photo loaded.
+
+When inserting CSS with a script, anchor on a unique full line —
+`.toast {` also matches inside `[data-theme="outline"] .toast {`, which
+once broke the whole Outline theme.

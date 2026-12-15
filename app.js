@@ -330,6 +330,61 @@ async function saveMediaToGallery(blob, filename, isVideo) {
    Gallery via saveMediaToGallery and everything else (palette files, CSS/SCSS text, the standalone wallpaper
    HTML) is staged via the Filesystem plugin and handed to the native Share
    sheet, so the user picks where it goes. */
+/* iPhone / iPad: a downloaded image or video lands in Files, not Photos.
+   The Share sheet's "Save Image" / "Save Video" puts it in Photos, where a
+   wallpaper or Live Photo is set from — so images and videos go there. Safari
+   only opens the sheet straight after a tap; a long video render outlives
+   that, so it then offers a "Save to Photos" button to tap. */
+function isAppleTouchDevice() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+async function saveViaShareSheet(blob, filename, mimeType) {
+  const type = mimeType || blob.type || '';
+  if (!isAppleTouchDevice() || !/^(image|video)\//.test(type) || !navigator.canShare || typeof File === 'undefined') return false;
+  let file;
+  try { file = new File([blob], filename, { type }); } catch (e) { return false; }
+  if (!navigator.canShare({ files: [file] })) return false;
+  try {
+    await navigator.share({ files: [file] });
+    return true;
+  } catch (e) {
+    if (e && e.name === 'AbortError') return true;
+    if (e && e.name === 'NotAllowedError') { offerSaveButton(file); return true; }
+    return false;
+  }
+}
+function offerSaveButton(file) {
+  let sheet = document.getElementById('saveSheet');
+  if (!sheet) {
+    sheet = document.createElement('div');
+    sheet.id = 'saveSheet';
+    sheet.className = 'save-sheet';
+    sheet.setAttribute('role', 'dialog');
+    sheet.setAttribute('aria-label', 'Your file is ready');
+    sheet.innerHTML = '<span class="save-sheet-text"></span><button type="button" class="btn btn-primary save-sheet-go"></button><button type="button" class="save-sheet-x" aria-label="Dismiss">✕</button>';
+    document.body.appendChild(sheet);
+    sheet.querySelector('.save-sheet-x').addEventListener('click', () => sheet.classList.remove('show'));
+  }
+  const isVideo = /^video\//.test(file.type);
+  sheet.querySelector('.save-sheet-text').textContent = isVideo ? 'Your video is ready' : 'Your image is ready';
+  const go = sheet.querySelector('.save-sheet-go');
+  go.textContent = 'Save to Photos';
+  go.onclick = async () => {
+    sheet.classList.remove('show');
+    try { await navigator.share({ files: [file] }); } catch (e) {
+      if (!e || e.name !== 'AbortError') {
+        const url = URL.createObjectURL(file);
+        const a = document.createElement('a');
+        a.href = url; a.download = file.name;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      }
+    }
+  };
+  requestAnimationFrame(() => sheet.classList.add('show'));
+  haptic(12);
+}
+
 async function saveFile(blob, filename, mimeType) {
   if (isNativeApp()) {
     /* First choice: straight into phone storage (Pictures/Movies/Download
@@ -375,6 +430,7 @@ async function saveFile(blob, filename, mimeType) {
     }
   }
 
+  if (await saveViaShareSheet(blob, filename, mimeType)) return;
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -3482,6 +3538,8 @@ const WP_FX_DEFAULT = {
   leak: 0, flare: 0, rain: 0,
   texture: 'none', textureAmount: 0.5,
   duotone: null,
+  tone: false, toneHue: 0.5, toneSat: 0.5, toneContrast: 0.5, toneBright: 0.5, posterize: 0,
+  chroma: 0, stylize: 'none', stylizeSize: 0.4, asciiInk: 'original',
 };
 function wpFxCounts(fx) {
   return {
@@ -3524,6 +3582,7 @@ function wpApplyEffects(ctx, w, h, effects, t, env) {
   if (fx.sparkles > 0) wpSparkles(ctx, w, h, t || 0, wpObjects(e, 'sparkle', counts.sparkle, fx.sparkleSize), 1);
   if (fx.flare > 0) wpLensFlare(ctx, w, h, t || 0, fx.flare);
   wpTexture(ctx, w, h, t || 0, fx.texture, fx.textureAmount);
+  if (wpGLPostActive(fx)) wpGLPost(ctx, w, h, fx);
   wpVignette(ctx, w, h, fx.vignette || 0);
   wpGrain(ctx, w, h, fx.grain || 0, t);
 }
@@ -3613,7 +3672,7 @@ function studioFxActive(fx) { return wpFxActive(fx); }
 function wpFxActive(fx) {
   if (!fx) return false;
   return (fx.glass && fx.glass !== 'none') || fx.grain > 0 || fx.vignette > 0 || fx.glow > 0 || fx.bokeh > 0 || fx.sparkles > 0
-    || fx.leak > 0 || fx.flare > 0 || fx.rain > 0 || (fx.texture && fx.texture !== 'none') || !!fx.duotone;
+    || fx.leak > 0 || fx.flare > 0 || fx.rain > 0 || (fx.texture && fx.texture !== 'none') || !!fx.duotone || wpGLPostActive(fx);
 }
 function studioFxEnv(studio) {
   const cols = studio === 'gradient' ? gradientState.stops.map(s => s.color) : [meshState.baseColor, ...meshState.points.map(p => p.color)];
@@ -3671,6 +3730,22 @@ const FX_CHIPS = [
       { type: 'select', prop: 'texture', label: 'Kind', options: [['paper', 'Paper'], ['halftone', 'Halftone'], ['scanlines', 'Scanlines'], ['holo', 'Holographic']] },
       { prop: 'textureAmount', label: 'Strength', min: 1 },
     ] },
+  { key: 'stylize', label: 'Stylize', isOn: fx => fx.stylize && fx.stylize !== 'none', on: fx => { fx.stylize = 'ascii'; }, off: fx => { fx.stylize = 'none'; },
+    controls: [
+      { type: 'select', prop: 'stylize', label: 'Look', options: [['ascii', 'ASCII'], ['pixel', 'Pixels'], ['dither', 'Dither'], ['halftone', 'Halftone print']] },
+      { prop: 'stylizeSize', label: 'Cell size' },
+      { type: 'select', prop: 'asciiInk', label: 'Colors', when: fx => fx.stylize === 'ascii', options: [['original', 'Original'], ['terminal', 'Terminal green'], ['paper', 'Ink on paper']] },
+    ] },
+  { key: 'tone', label: 'Tone', isOn: fx => !!fx.tone, on: fx => { fx.tone = true; }, off: fx => { fx.tone = false; fx.posterize = 0; },
+    controls: [
+      { prop: 'toneBright', label: 'Brightness' },
+      { prop: 'toneContrast', label: 'Contrast' },
+      { prop: 'toneSat', label: 'Saturation' },
+      { prop: 'toneHue', label: 'Hue shift' },
+      { prop: 'posterize', label: 'Posterize' },
+    ] },
+  { key: 'chroma', label: 'Chromatic', isOn: fx => fx.chroma > 0, on: fx => { fx.chroma = 0.4; }, off: fx => { fx.chroma = 0; },
+    controls: [{ prop: 'chroma', label: 'Split', min: 1 }] },
   { key: 'glow', label: 'Glow', isOn: fx => fx.glow > 0, on: fx => { fx.glow = 0.35; }, off: fx => { fx.glow = 0; }, controls: [{ prop: 'glow', label: 'Amount', min: 1 }] },
   { key: 'grain', label: 'Grain', isOn: fx => fx.grain > 0, on: fx => { fx.grain = 0.2; }, off: fx => { fx.grain = 0; }, controls: [{ prop: 'grain', label: 'Amount', min: 1 }] },
   { key: 'vignette', label: 'Vignette', isOn: fx => fx.vignette > 0, on: fx => { fx.vignette = 0.35; }, off: fx => { fx.vignette = 0; }, controls: [{ prop: 'vignette', label: 'Amount', min: 1 }] },
@@ -3771,6 +3846,499 @@ if (window.ResizeObserver) {
   const ro = new ResizeObserver((entries) => entries.forEach(en => scheduleStudioFx(en.target.id === 'gradientPreview' ? 'gradient' : 'mesh')));
   ro.observe(document.getElementById('gradientPreview'));
   ro.observe(document.getElementById('meshPreview'));
+}
+
+/* ==========================================================================
+   GPU engine (WebGL 1)
+   ----------------------------------------------------------------
+   One shared WebGL context, drawn into an offscreen canvas and copied onto
+   the 2D canvases the rest of the app uses — so shader looks and GPU post
+   effects slot into the existing preview, PNG and video pipeline, and
+   everything 2D (objects, glass, bokeh) still layers on top. WebGL 1 +
+   GLSL ES 1.0 only, so it runs in iPad/iPhone Safari. If WebGL is missing
+   or the context is lost, shader looks fall back to a 2D color field and
+   post effects are skipped — the app never breaks without a GPU.
+   ========================================================================== */
+const WPGL = { gl: null, canvas: null, buf: null, progs: {}, failed: false, glyphTex: null, srcTex: null, maxSize: 4096 };
+const WPGL_VS = 'attribute vec2 a_pos; varying vec2 v_uv; void main(){ v_uv = a_pos * 0.5 + 0.5; gl_Position = vec4(a_pos, 0.0, 1.0); }';
+const WPGL_HEAD = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 v_uv;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_seed;
+uniform vec3 u_bg;
+uniform vec3 u_c[6];
+uniform float u_n;
+uniform vec4 u_p;
+uniform vec2 u_q;
+vec3 mod289(vec3 x){ return x - floor(x * (1.0 / 289.0)) * 289.0; }
+vec4 mod289(vec4 x){ return x - floor(x * (1.0 / 289.0)) * 289.0; }
+vec4 permute(vec4 x){ return mod289(((x * 34.0) + 1.0) * x); }
+vec4 taylorInvSqrt(vec4 r){ return 1.79284291400159 - 0.85373472095314 * r; }
+float snoise(vec3 v){
+  const vec2 C = vec2(1.0 / 6.0, 1.0 / 3.0);
+  const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+  vec3 i = floor(v + dot(v, C.yyy));
+  vec3 x0 = v - i + dot(i, C.xxx);
+  vec3 g = step(x0.yzx, x0.xyz);
+  vec3 l = 1.0 - g;
+  vec3 i1 = min(g.xyz, l.zxy);
+  vec3 i2 = max(g.xyz, l.zxy);
+  vec3 x1 = x0 - i1 + C.xxx;
+  vec3 x2 = x0 - i2 + C.yyy;
+  vec3 x3 = x0 - D.yyy;
+  i = mod289(i);
+  vec4 p = permute(permute(permute(i.z + vec4(0.0, i1.z, i2.z, 1.0)) + i.y + vec4(0.0, i1.y, i2.y, 1.0)) + i.x + vec4(0.0, i1.x, i2.x, 1.0));
+  float n_ = 0.142857142857;
+  vec3 ns = n_ * D.wyz - D.xzx;
+  vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+  vec4 x_ = floor(j * ns.z);
+  vec4 y_ = floor(j - 7.0 * x_);
+  vec4 x = x_ * ns.x + ns.yyyy;
+  vec4 y = y_ * ns.x + ns.yyyy;
+  vec4 h = 1.0 - abs(x) - abs(y);
+  vec4 b0 = vec4(x.xy, y.xy);
+  vec4 b1 = vec4(x.zw, y.zw);
+  vec4 s0 = floor(b0) * 2.0 + 1.0;
+  vec4 s1 = floor(b1) * 2.0 + 1.0;
+  vec4 sh = -step(h, vec4(0.0));
+  vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
+  vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
+  vec3 p0 = vec3(a0.xy, h.x);
+  vec3 p1 = vec3(a0.zw, h.y);
+  vec3 p2 = vec3(a1.xy, h.z);
+  vec3 p3 = vec3(a1.zw, h.w);
+  vec4 norm = taylorInvSqrt(vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
+  p0 *= norm.x; p1 *= norm.y; p2 *= norm.z; p3 *= norm.w;
+  vec4 m = max(0.6 - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.0);
+  m = m * m;
+  return 42.0 * dot(m * m, vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
+}
+float fbm(vec3 p){
+  float f = 0.0, a = 0.5;
+  for (int i = 0; i < 4; i++) { f += a * snoise(p); p = p * 2.02 + vec3(1.7, 9.2, 3.1); a *= 0.5; }
+  return f;
+}
+/* palette: foreground colors only, f in 0..1 */
+vec3 pal(float f){
+  f = clamp(f, 0.0, 1.0) * max(u_n - 1.0, 0.0);
+  vec3 c = u_c[0];
+  for (int i = 1; i < 6; i++) {
+    float fi = float(i);
+    if (fi >= u_n) break;
+    c = mix(c, u_c[i], smoothstep(0.0, 1.0, clamp(f - (fi - 1.0), 0.0, 1.0)));
+  }
+  return c;
+}
+/* palette with the background as its first stop */
+vec3 palAll(float f){
+  f = clamp(f, 0.0, 1.0);
+  float edge = 1.0 / (u_n + 1.0);
+  if (f < edge) return mix(u_bg, u_c[0], smoothstep(0.0, 1.0, f / edge));
+  return pal((f - edge) / (1.0 - edge));
+}
+vec2 aspectUV(){ return (v_uv - 0.5) * vec2(u_res.x / u_res.y, 1.0); }
+`;
+/* Each look: a fragment body that writes gl_FragColor. u_p = (density, size,
+   softness, angle), u_q = (thickness, depth), all 0..1. */
+const WPGL_LOOKS = {
+  /* soft spiral arms that breathe around a drifting centre */
+  swirl: `void main(){
+    vec2 p = aspectUV() + 0.06 * vec2(sin(u_time * 0.13), cos(u_time * 0.11));
+    float r = length(p), a = atan(p.y, p.x);
+    float arms = 1.0 + floor(u_p.x * 3.99);
+    float twist = 1.0 + u_p.y * 5.0;
+    float warp = fbm(vec3(p * 0.9 + u_seed, u_time * 0.05));
+    float f = 0.5 + 0.5 * sin(arms * a - twist * r * 3.0 + u_time * 0.3 + warp * 2.2);
+    float soft = 0.15 + 0.6 * u_p.z;
+    f = mix(smoothstep(0.5 - soft, 0.5 + soft, f), 0.5, smoothstep(0.18, 0.0, r) * 0.6);
+    vec3 col = palAll(clamp(f * 0.85 + 0.12 * warp + 0.08, 0.0, 1.0));
+    col *= 1.0 - 0.18 * smoothstep(0.3, 1.1, r);
+    gl_FragColor = vec4(col, 1.0);
+  }`,
+  /* slow domain-warped liquid with a glossy rim light */
+  molten: `void main(){
+    vec2 p = aspectUV() * (0.35 + 0.8 * u_p.y) + u_seed;
+    float t = u_time * 0.06;
+    vec2 q = vec2(fbm(vec3(p, t)), fbm(vec3(p + vec2(5.2, 1.3), t)));
+    vec2 r = vec2(fbm(vec3(p + 1.5 * q + vec2(1.7, 9.2), t * 1.2)), fbm(vec3(p + 1.5 * q + vec2(8.3, 2.8), t * 1.2)));
+    float f = fbm(vec3(p + 1.5 * r, t * 0.7)) * 0.5 + 0.5;
+    f = clamp((f - 0.5) * (1.3 + 1.6 * u_q.y) + 0.5, 0.0, 1.0);
+    f = mix(smoothstep(0.1, 0.9, f), f, u_p.z);
+    vec3 col = palAll(f);
+    float rim = smoothstep(0.35, 0.9, length(r)) * (0.22 - 0.16 * u_p.z);
+    col += rim * pal(1.0);
+    gl_FragColor = vec4(col, 1.0);
+  }`,
+  silk: `float hgt(vec2 p){
+      float t = u_time * 0.06;
+      return 0.5 + 0.5 * sin(p.y * (3.0 + 5.0 * u_p.x) + 2.6 * fbm(vec3(p * 0.7 + u_seed, t)));
+    }
+    void main(){
+      vec2 p = aspectUV() * (1.0 + 1.5 * u_p.y);
+      float ang = (u_p.w - 0.5) * 3.1416;
+      p = mat2(cos(ang), -sin(ang), sin(ang), cos(ang)) * p;
+      float e = 0.003;
+      float h = hgt(p);
+      vec2 g = vec2(hgt(p + vec2(e, 0.0)) - h, hgt(p + vec2(0.0, e)) - h) / e;
+      vec3 n = normalize(vec3(-g * (0.06 + 0.1 * u_q.y), 1.0));
+      vec3 L = normalize(vec3(-0.4, 0.6, 0.7));
+      float diff = clamp(dot(n, L), 0.0, 1.0);
+      float spec = pow(clamp(dot(reflect(-L, n), vec3(0.0, 0.0, 1.0)), 0.0, 1.0), 24.0);
+      vec3 col = palAll(h) * (0.55 + 0.6 * diff) + spec * (0.2 + 0.35 * u_p.z);
+      gl_FragColor = vec4(col, 1.0);
+    }`,
+  /* polished stone: a soft cloudy base crossed by fine veins */
+  marble: `void main(){
+    vec2 p = aspectUV() * (1.0 + 1.6 * u_p.y) + u_seed;
+    float t = u_time * 0.04;
+    float w = fbm(vec3(p * 0.9, t)) * (2.0 + 4.0 * u_q.y);
+    float v = abs(sin(p.x * 1.6 + p.y * 1.1 + w));
+    float vein = pow(1.0 - v, 4.0 + 26.0 * (1.0 - u_q.x));
+    float base = 0.5 + 0.5 * fbm(vec3(p * 0.45 + 3.0, t * 0.7));
+    vec3 col = palAll(base * 0.75);
+    col = mix(col, pal(1.0), clamp(vein, 0.0, 1.0) * 0.9);
+    col += (0.015 + 0.03 * (1.0 - u_p.z)) * snoise(vec3(v_uv * u_res * 0.35, 1.0));
+    gl_FragColor = vec4(col, 1.0);
+  }`,
+  /* curtains of light over a night sky, tone-mapped so they never clip to white */
+  aurora: `void main(){
+    vec2 uv = v_uv;
+    float t = u_time * 0.1;
+    vec3 col = mix(u_bg * 0.55, u_bg * 1.1 + 0.015, uv.y);
+    vec3 light = vec3(0.0);
+    for (int i = 0; i < 3; i++) {
+      float fi = float(i);
+      float x = uv.x * (1.1 + fi * 0.5) + u_seed + fi * 3.1;
+      float center = 0.5 + 0.11 * fi + 0.16 * snoise(vec3(x * 0.7, t * 0.5, fi));
+      float d = uv.y - center;
+      float band = exp(-d * d * (60.0 - 45.0 * u_p.y));
+      float tail = smoothstep(-0.35, 0.0, d) * (1.0 - smoothstep(0.0, 0.04, d));
+      float rays = 0.45 + 0.55 * snoise(vec3(x * (5.0 + 14.0 * u_p.x), uv.y * 0.5, t * 1.5 + fi));
+      float gate = smoothstep(-0.2, 0.6, snoise(vec3(x * 0.45, t * 0.3, fi + 7.0)));
+      light += pal(fi / 2.0) * (band * 0.8 + tail * 0.5) * rays * gate;
+    }
+    light *= 1.2 + 1.4 * u_q.y;
+    col += 1.0 - exp(-light * 1.6);
+    float star = step(0.997, fract(sin(dot(floor(uv * u_res / 2.0), vec2(12.9898, 78.233))) * 43758.5453));
+    col += star * 0.5 * smoothstep(0.55, 1.0, uv.y) * (1.0 - clamp(length(light), 0.0, 1.0));
+    gl_FragColor = vec4(col, 1.0);
+  }`,
+  /* fluted glass: each reed refracts and squeezes the colour field behind it */
+  reeds: `vec3 field(vec2 p){
+      float t = u_time * 0.06;
+      vec2 q = vec2(fbm(vec3(p * 0.8, t)), fbm(vec3(p * 0.8 + 4.3, t)));
+      float f = fbm(vec3(p * 0.7 + 1.4 * q, t * 1.2)) * 0.5 + 0.5;
+      return palAll(smoothstep(0.15, 0.85, f));
+    }
+    void main(){
+      float strips = 6.0 + floor(u_p.x * 26.0);
+      float x = v_uv.x * strips;
+      float local = fract(x) - 0.5;
+      vec2 base = aspectUV() * (0.35 + 0.6 * u_p.y) + u_seed;
+      float stripW = u_res.x / u_res.y / strips;
+      vec2 refr = vec2(base.x - local * stripW * (0.6 + 1.6 * u_q.y), base.y);
+      vec3 col = field(refr);
+      float curve = cos(local * 3.1416);
+      col *= 0.78 + 0.22 * curve;
+      col += smoothstep(0.1, 0.0, abs(local + 0.3)) * 0.18;
+      col -= smoothstep(0.44, 0.5, abs(local)) * 0.08;
+      gl_FragColor = vec4(col, 1.0);
+    }`,
+  /* thin-film interference: a calm palette washed with oil-slick colour */
+  holo: `void main(){
+    vec2 p = aspectUV() * (0.6 + 1.2 * u_p.y) + u_seed;
+    float t = u_time * 0.06;
+    float n = fbm(vec3(p, t));
+    float film = n * (0.8 + 1.8 * u_p.x) + (p.x + p.y) * 0.35 + t * 0.4;
+    vec3 rainbow = 0.55 + 0.45 * cos(6.2831 * (film + vec3(0.0, 0.33, 0.67)));
+    vec3 base = palAll(0.5 + 0.5 * n);
+    vec3 col = mix(base, base * 0.4 + rainbow * 0.75, 0.25 + 0.45 * u_q.y);
+    float sheen = smoothstep(0.75, 1.0, sin((p.x - p.y) * 2.0 + t * 2.0 + n * 1.5) * 0.5 + 0.5);
+    col += sheen * (0.12 + 0.18 * u_p.z);
+    gl_FragColor = vec4(col, 1.0);
+  }`,
+  /* light focused through moving water onto a pool floor */
+  caustics: `void main(){
+    vec2 p = aspectUV() * 6.2831 * (0.5 + 0.9 * u_p.y) - 250.0 + u_seed;
+    float t = u_time * 0.35 + 23.0;
+    vec2 i = p;
+    float c = 1.0;
+    float inten = 0.005;
+    for (int n = 0; n < 5; n++) {
+      float tt = t * (1.0 - (3.5 / float(n + 1)));
+      i = p + vec2(cos(tt - i.x) + sin(tt + i.y), sin(tt - i.y) + cos(tt + i.x));
+      c += 1.0 / length(vec2(p.x / (sin(i.x + tt) / inten), p.y / (cos(i.y + tt) / inten)));
+    }
+    c /= 5.0;
+    c = 1.17 - pow(c, 1.4);
+    float light = clamp(pow(abs(c), 6.0 + 6.0 * u_p.z), 0.0, 1.0) * (0.5 + 0.8 * u_q.x);
+    float depth = 0.5 + 0.5 * snoise(vec3(v_uv * 1.5 + u_seed, u_time * 0.03));
+    vec3 col = palAll(0.1 + 0.45 * depth);
+    col = mix(col, pal(1.0) + 0.2, clamp(light, 0.0, 1.0));
+    gl_FragColor = vec4(col, 1.0);
+  }`,
+};
+/* Post pass: chromatic aberration, pixel / dither / halftone / ASCII, then
+   tone (brightness, contrast, saturation, hue) and posterize. */
+const WPGL_POST = `
+uniform sampler2D u_tex;
+uniform sampler2D u_glyphs;
+uniform vec4 u_tone;     // hue (radians), saturation, contrast, brightness
+uniform vec2 u_post;     // posterize levels (0 = off), unused
+uniform float u_chroma;  // 0..1
+uniform float u_mode;    // 0 none, 1 pixel, 2 dither, 3 halftone, 4 ascii
+uniform float u_cell;    // cell size in pixels
+uniform float u_glyphN;
+uniform float u_ink;     // ascii colors: 0 original, 1 terminal, 2 paper
+vec3 src(vec2 uv){
+  if (u_chroma <= 0.0) return texture2D(u_tex, uv).rgb;
+  vec2 d = (uv - 0.5) * u_chroma * 0.025;
+  return vec3(texture2D(u_tex, uv + d).r, texture2D(u_tex, uv).g, texture2D(u_tex, uv - d).b);
+}
+float luma(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+float bayer4(vec2 p){
+  /* 4x4 Bayer matrix built from two 2x2 levels: 4*b2(low bits) + b2(high bits) */
+  vec2 q = mod(floor(p), 4.0);
+  vec2 lo = mod(q, 2.0), hi = floor(q / 2.0);
+  float v = lo.x == lo.y ? (lo.x == 0.0 ? 0.0 : 1.0) : (lo.x == 1.0 ? 2.0 : 3.0);
+  float w = hi.x == hi.y ? (hi.x == 0.0 ? 0.0 : 1.0) : (hi.x == 1.0 ? 2.0 : 3.0);
+  return (4.0 * v + w + 0.5) / 16.0;
+}
+void main(){
+  vec2 px = v_uv * u_res;
+  vec3 col;
+  if (u_mode < 0.5) {
+    col = src(v_uv);
+  } else if (u_mode < 1.5) {
+    vec2 c = (floor(px / u_cell) + 0.5) * u_cell;
+    col = src(c / u_res);
+  } else if (u_mode < 2.5) {
+    vec2 c = (floor(px / u_cell) + 0.5) * u_cell;
+    vec3 s = src(c / u_res);
+    float th = bayer4(px / u_cell) - 0.5;
+    float lv = 3.0;
+    col = floor(s * lv + 0.5 + th) / lv;
+  } else if (u_mode < 3.5) {
+    float ang = 0.7854;
+    mat2 R = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
+    vec2 rp = R * px;
+    vec2 cell = (floor(rp / u_cell) + 0.5) * u_cell;
+    vec2 back = vec2(cos(ang) * cell.x - sin(ang) * cell.y, sin(ang) * cell.x + cos(ang) * cell.y); /* inverse of R */
+    vec3 s = src(clamp(back / u_res, 0.0, 1.0));
+    float rad = sqrt(1.0 - luma(s)) * 0.62 * u_cell;
+    float d = length(rp - cell);
+    float inkAmt = 1.0 - smoothstep(rad - 1.0, rad + 1.0, d);
+    vec3 paper = vec3(0.965, 0.955, 0.93);
+    col = mix(paper, s * 0.85, inkAmt);
+  } else {
+    vec2 cellId = floor(px / u_cell);
+    vec2 c = (cellId + 0.5) * u_cell;
+    vec3 s = src(c / u_res);
+    float L = smoothstep(0.04, 0.8, luma(s));
+    float gi = floor(clamp(L, 0.0, 0.999) * u_glyphN);
+    vec2 local = fract(px / u_cell);
+    vec2 guv = vec2((gi + local.x) / u_glyphN, local.y);
+    float m = texture2D(u_glyphs, guv).r;
+    vec3 ink = u_ink < 0.5 ? s * 1.25 + 0.08 : (u_ink < 1.5 ? vec3(0.35, 1.0, 0.45) * (0.45 + 0.75 * L) : vec3(0.08));
+    vec3 bgc = u_ink < 0.5 ? s * 0.12 + 0.015 : (u_ink < 1.5 ? vec3(0.01, 0.03, 0.015) : vec3(0.96, 0.95, 0.91));
+    if (u_ink > 1.5) m = texture2D(u_glyphs, vec2((floor((1.0 - clamp(L, 0.0, 0.999)) * u_glyphN) + local.x) / u_glyphN, local.y)).r;
+    col = mix(bgc, ink, m);
+  }
+  // tone
+  col += u_tone.w;
+  col = (col - 0.5) * u_tone.z + 0.5;
+  float l = luma(col);
+  col = mix(vec3(l), col, u_tone.y);
+  if (u_tone.x != 0.0) {
+    float Y = dot(col, vec3(0.299, 0.587, 0.114));
+    float I = dot(col, vec3(0.596, -0.274, -0.322));
+    float Q = dot(col, vec3(0.211, -0.523, 0.312));
+    float h = atan(Q, I) + u_tone.x, ch = sqrt(I * I + Q * Q);
+    I = ch * cos(h); Q = ch * sin(h);
+    col = vec3(Y + 0.956 * I + 0.621 * Q, Y - 0.272 * I - 0.647 * Q, Y - 1.106 * I + 1.703 * Q);
+  }
+  if (u_post.x > 1.0) col = floor(clamp(col, 0.0, 1.0) * (u_post.x - 1.0) + 0.5) / (u_post.x - 1.0);
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`;
+
+function wpGL() {
+  if (WPGL.gl) return WPGL.gl;
+  if (WPGL.failed) return null;
+  try {
+    const c = document.createElement('canvas');
+    const opts = { preserveDrawingBuffer: true, premultipliedAlpha: false, antialias: false, alpha: false };
+    const gl = c.getContext('webgl', opts) || c.getContext('experimental-webgl', opts);
+    if (!gl) { WPGL.failed = true; return null; }
+    c.addEventListener('webglcontextlost', (e) => { e.preventDefault(); WPGL.gl = null; WPGL.progs = {}; WPGL.glyphTex = null; WPGL.srcTex = null; });
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const dims = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+    WPGL.maxSize = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), dims[0], dims[1], 8192);
+    WPGL.canvas = c;
+    WPGL.buf = buf;
+    WPGL.gl = gl;
+    return gl;
+  } catch (e) { WPGL.failed = true; return null; }
+}
+function wpGLProgram(key, body) {
+  const gl = wpGL();
+  if (!gl) return null;
+  if (WPGL.progs[key]) return WPGL.progs[key];
+  const sh = (type, src) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { console.warn('Gradii shader', key, gl.getShaderInfoLog(s)); return null; }
+    return s;
+  };
+  const vs = sh(gl.VERTEX_SHADER, WPGL_VS), fs = sh(gl.FRAGMENT_SHADER, WPGL_HEAD + body);
+  if (!vs || !fs) { WPGL.progs[key] = null; return null; }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.bindAttribLocation(prog, 0, 'a_pos');
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { console.warn('Gradii program', key, gl.getProgramInfoLog(prog)); WPGL.progs[key] = null; return null; }
+  const locs = {};
+  const n = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) {
+    const u = gl.getActiveUniform(prog, i);
+    const name = u.name.replace(/\[0\]$/, '');
+    locs[name] = gl.getUniformLocation(prog, u.name);
+  }
+  return (WPGL.progs[key] = { prog, locs });
+}
+/* Copy the last W×H GL draw (bottom-left of the GL canvas) onto ctx. */
+function wpGLBlit(ctx, w, h, W, H, smooth) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'copy';
+  ctx.imageSmoothingEnabled = smooth;
+  if (smooth) ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(WPGL.canvas, 0, WPGL.canvas.height - H, W, H, 0, 0, w, h);
+  ctx.restore();
+}
+/* Size the GL canvas for a w×h target (capped at the GPU's limit — larger
+   exports are drawn at the cap and scaled up, which the soft looks hide). */
+function wpGLBegin(prog, w, h) {
+  const gl = WPGL.gl;
+  const k = Math.min(1, WPGL.maxSize / Math.max(w, h));
+  const W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k));
+  /* The canvas only grows: thumbnails, paywall cards and the preview share
+     it every frame, and resizing a GL canvas reallocates its buffer. Each
+     draw uses a W×H viewport in the bottom-left corner instead. */
+  if (WPGL.canvas.width < W || WPGL.canvas.height < H) {
+    WPGL.canvas.width = Math.max(WPGL.canvas.width, W);
+    WPGL.canvas.height = Math.max(WPGL.canvas.height, H);
+  }
+  gl.viewport(0, 0, W, H);
+  gl.useProgram(prog.prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, WPGL.buf);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  const L = prog.locs;
+  if (L.u_res) gl.uniform2f(L.u_res, W, H);
+  return { W, H };
+}
+function wpGLColors(prog, colors) {
+  const gl = WPGL.gl, L = prog.locs;
+  const rgb = (hex) => { const { r, g, b } = hexToRgb(hex || '#000000'); return [r / 255, g / 255, b / 255]; };
+  const fg = colors.length > 1 ? colors.slice(1, 7) : colors.slice(0, 1);
+  const arr = new Float32Array(18);
+  fg.forEach((c, i) => arr.set(rgb(c), i * 3));
+  if (L.u_c) gl.uniform3fv(L.u_c, arr);
+  if (L.u_n) gl.uniform1f(L.u_n, fg.length);
+  if (L.u_bg) gl.uniform3fv(L.u_bg, rgb(colors[0]));
+}
+/* A shader look as a wallpaper style draw function. */
+function wpGLStyle(look) {
+  return function (ctx, w, h, T, C, p, rnd) {
+    const prog = wpGL() && wpGLProgram('look:' + look, WPGL_LOOKS[look]);
+    if (!prog) { wpColorField(ctx, w, h, T, C, rnd); return; }
+    const gl = WPGL.gl;
+    const { W, H } = wpGLBegin(prog, w, h);
+    const L = prog.locs;
+    wpGLColors(prog, C);
+    if (L.u_time) gl.uniform1f(L.u_time, T);
+    if (L.u_seed) gl.uniform1f(L.u_seed, rnd(1) * 40);
+    if (L.u_p) gl.uniform4f(L.u_p, p.density, p.size, p.softness, p.angle);
+    if (L.u_q) gl.uniform2f(L.u_q, p.thickness, p.depth);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    wpGLBlit(ctx, w, h, W, H, true);
+  };
+}
+function wpGLGlyphs() {
+  const gl = WPGL.gl;
+  if (WPGL.glyphTex) return WPGL.glyphTex;
+  const chars = ' .,:;~-=+*o#%@';
+  const S = 32;
+  const c = document.createElement('canvas');
+  c.width = S * chars.length; c.height = S;
+  const x = c.getContext('2d');
+  x.fillStyle = '#000';
+  x.fillRect(0, 0, c.width, c.height);
+  x.fillStyle = '#fff';
+  x.font = `bold ${Math.round(S * 1.05)}px ui-monospace, Menlo, Consolas, monospace`;
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  [...chars].forEach((ch, i) => x.fillText(ch, i * S + S / 2, S / 2 + 1));
+  const tex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  WPGL.glyphTex = { tex, n: chars.length };
+  return WPGL.glyphTex;
+}
+function wpGLPostActive(fx) {
+  return !!fx && (fx.tone || fx.chroma > 0 || (fx.stylize && fx.stylize !== 'none'));
+}
+/* Runs the post pass over whatever is on ctx and writes the result back. */
+function wpGLPost(ctx, w, h, fx) {
+  const prog = wpGL() && wpGLProgram('post', WPGL_POST);
+  if (!prog) return;
+  const gl = WPGL.gl, L = prog.locs;
+  const { W, H } = wpGLBegin(prog, w, h);
+  if (!WPGL.srcTex) WPGL.srcTex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, WPGL.srcTex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, ctx.canvas);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  if (L.u_tex) gl.uniform1i(L.u_tex, 0);
+  const mode = { pixel: 1, dither: 2, halftone: 3, ascii: 4 }[fx.stylize] || 0;
+  if (mode === 4) {
+    const g = wpGLGlyphs();
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, g.tex);
+    if (L.u_glyphs) gl.uniform1i(L.u_glyphs, 1);
+    if (L.u_glyphN) gl.uniform1f(L.u_glyphN, g.n);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+  const m = Math.min(W, H);
+  const cell = Math.max(mode === 4 ? 6 : 2, (0.006 + 0.03 * (fx.stylizeSize ?? 0.4)) * m * (mode === 4 ? 1.3 : 1));
+  const tone = fx.tone ? [((fx.toneHue ?? 0.5) - 0.5) * 2 * Math.PI, (fx.toneSat ?? 0.5) * 2, 0.4 + (fx.toneContrast ?? 0.5) * 1.2, ((fx.toneBright ?? 0.5) - 0.5) * 0.6] : [0, 1, 1, 0];
+  if (L.u_tone) gl.uniform4f(L.u_tone, tone[0], tone[1], tone[2], tone[3]);
+  if (L.u_post) gl.uniform2f(L.u_post, fx.tone && fx.posterize > 0 ? Math.round(2 + fx.posterize * 10) : 0, 0);
+  if (L.u_chroma) gl.uniform1f(L.u_chroma, fx.chroma || 0);
+  if (L.u_mode) gl.uniform1f(L.u_mode, mode);
+  if (L.u_cell) gl.uniform1f(L.u_cell, cell);
+  if (L.u_ink) gl.uniform1f(L.u_ink, { original: 0, terminal: 1, paper: 2 }[fx.asciiInk] || 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  wpGLBlit(ctx, w, h, W, H, mode === 0 || W !== w);
 }
 
 /* ==========================================================================
@@ -4149,6 +4717,52 @@ function wpBlobObjects(env, n, size) {
   if (!Array.isArray(stored)) return auto;
   return stored.length >= n ? stored : stored.concat(auto.slice(stored.length));
 }
+/* ---- Your photo as the wallpaper base ----
+   The photo stays in memory only (never in links or storage). It is
+   cover-fitted, gently zoomed and drifts on a slow loop, so every effect,
+   Stylize (ASCII, halftone…) and the live video work on it like any style. */
+var wpPhoto = null; /* var: read by normalizeWallpaperState, which can run earlier */
+function wpSetPhotoFromImage(img) {
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  if (!iw || !ih) return false;
+  const k = Math.min(1, 4096 / Math.max(iw, ih));
+  const c = document.createElement('canvas');
+  c.width = Math.round(iw * k); c.height = Math.round(ih * k);
+  const x = c.getContext('2d');
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(img, 0, 0, c.width, c.height);
+  wpPhoto = c;
+  return true;
+}
+function wpStylePhoto(ctx, w, h, T, C, p, rnd) {
+  if (!wpPhoto) {
+    wpColorField(ctx, w, h, T, C, rnd);
+    const m = Math.min(w, h);
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = wpIsLightHex(C[0]) ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.8)';
+    ctx.font = `600 ${Math.round(m * 0.09)}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('+ Photo', w / 2, h / 2);
+    ctx.restore();
+    return;
+  }
+  const iw = wpPhoto.width, ih = wpPhoto.height;
+  const zoom = 1.02 + 0.4 * p.size;
+  const sc = Math.max(w / iw, h / ih) * zoom;
+  const dw = iw * sc, dh = ih * sc;
+  const mx = (dw - w) / 2, my = (dh - h) / 2;
+  const a = p.depth;
+  const ox = mx * a * Math.sin(T * 0.21 + rnd(3) * 6.283);
+  const oy = my * a * Math.cos(T * 0.17 + rnd(4) * 6.283);
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(wpPhoto, (w - dw) / 2 + ox, (h - dh) / 2 + oy, dw, dh);
+  ctx.restore();
+}
+
 function wpStyleFlowingMesh(ctx, w, h, T, C, p) {
   const M = Math.max(w, h);
   ctx.fillStyle = C[0];
@@ -4439,6 +5053,8 @@ function wpStyleSynthwave(ctx, w, h, T, C, p, rnd) {
    params: which knobs the Adjust card shows for this style. Legacy styles
    keep their original (ctx, w, h, t, colors, speed) signature. */
 const WP_CATEGORIES = [
+  { id: 'shader', name: 'Signature' },
+  { id: 'photo', name: 'Photo' },
   { id: 'glass', name: 'Glass' },
   { id: 'abstract', name: 'Abstract' },
   { id: 'patterns', name: 'Patterns' },
@@ -4447,6 +5063,15 @@ const WP_CATEGORIES = [
 ];
 const WP_PARAM_LABELS = { density: 'Amount', size: 'Size', softness: 'Softness', angle: 'Angle', thickness: 'Line weight', depth: 'Depth' };
 const WP_STYLES = [
+  { id: 'photo', name: 'Your Photo', cat: 'photo', params: ['size', 'depth'], labels: { size: 'Zoom', depth: 'Drift' }, draw: wpStylePhoto },
+  { id: 'glVortex', name: 'Vortex', cat: 'shader', params: ['density', 'size', 'softness'], labels: { density: 'Arms', size: 'Twist' }, draw: wpGLStyle('swirl') },
+  { id: 'glMolten', name: 'Molten', cat: 'shader', params: ['size', 'softness', 'depth'], labels: { depth: 'Contrast' }, draw: wpGLStyle('molten') },
+  { id: 'glReeds', name: 'Glass Reeds', cat: 'shader', params: ['density', 'size', 'depth'], labels: { density: 'Reeds', depth: 'Refraction' }, draw: wpGLStyle('reeds') },
+  { id: 'glSatin', name: 'Satin', cat: 'shader', pro: true, params: ['density', 'size', 'softness', 'angle', 'depth'], labels: { density: 'Folds', softness: 'Sheen' }, draw: wpGLStyle('silk') },
+  { id: 'glMarble', name: 'Marble', cat: 'shader', pro: true, params: ['size', 'thickness', 'softness', 'depth'], labels: { thickness: 'Veins', depth: 'Swirl' }, draw: wpGLStyle('marble') },
+  { id: 'glPolar', name: 'Polar Lights', cat: 'shader', pro: true, params: ['density', 'size', 'depth'], labels: { density: 'Rays', size: 'Spread', depth: 'Brightness' }, draw: wpGLStyle('aurora') },
+  { id: 'glIridescent', name: 'Iridescent', cat: 'shader', pro: true, params: ['density', 'size', 'softness', 'depth'], labels: { density: 'Bands', depth: 'Rainbow' }, draw: wpGLStyle('holo') },
+  { id: 'glCaustics', name: 'Caustics', cat: 'shader', pro: true, params: ['size', 'thickness', 'softness'], labels: { thickness: 'Light', softness: 'Sharpness' }, draw: wpGLStyle('caustics') },
   { id: 'frostedGlass', name: 'Frosted Glass', cat: 'glass', params: ['density', 'size', 'softness'], labels: { density: 'Quantity' }, objects: ['pane'], draw: wpStyleFrostedGlass },
   { id: 'flutedGlass', name: 'Fluted Glass', cat: 'glass', params: ['size', 'depth'], draw: wpStyleFlutedGlass },
   { id: 'liquidGlass', name: 'Liquid Glass', cat: 'glass', pro: true, params: ['density', 'size', 'depth'], labels: { density: 'Quantity', depth: 'Magnify' }, objects: ['drop'], draw: wpStyleLiquidGlass },
@@ -4540,7 +5165,7 @@ const WALLPAPER_PRESETS = [
 
 const WP_EFFECTS_DEFAULT = WP_FX_DEFAULT;
 let wallpaperState = {
-  pattern: 'flowingMesh',
+  pattern: 'glMolten',
   speed: 1.0,
   live: true,
   colors: ['#0f1020', '#6d5dfc', '#ff6b9d', '#22d3c5'],
@@ -4573,6 +5198,7 @@ function normalizeWallpaperState(s) {
   out.effects = Object.assign({}, WP_EFFECTS_DEFAULT, (s && s.effects) || {});
   out.params = Object.assign({}, WP_DEFAULT_PARAMS, (s && s.params) || {});
   if (out.pattern === 'prismLight') out.pattern = 'frostedGlass';
+  if (out.pattern === 'photo' && !wpPhoto) out.pattern = 'glMolten';
   if (out.effects.glass === 'prism') out.effects.glass = 'none';
   out.objects = s && s.objects && typeof s.objects === 'object' ? JSON.parse(JSON.stringify(s.objects)) : null;
   out.overlay = Object.assign({ style: 'none', opacity: 0.5, blend: 'soft-light' }, (s && s.overlay) || {});
@@ -4603,6 +5229,21 @@ function updateWallpaperResolutionHint() {
     const [w, h] = wallpaperResolutionSelect.value.split('x');
     hint.textContent = `${w}×${h}`;
   }
+  updateWallpaperSentence();
+}
+/* Motion described in words, like a person would ("calm", "restless"). */
+function wpMotionWord(speed) {
+  return speed < 0.45 ? 'Drifting' : speed < 0.85 ? 'Calm' : speed < 1.4 ? 'Lively' : speed < 2.2 ? 'Brisk' : 'Restless';
+}
+function wpSpeedLabel() { return `${wpMotionWord(wallpaperState.speed)} · ${wallpaperState.speed.toFixed(1)}×`; }
+/* One plain sentence that says exactly what Save will produce. */
+function updateWallpaperSentence() {
+  const el = document.getElementById('wallpaperSaveSentence');
+  if (!el) return;
+  const st = WP_STYLE_MAP[wallpaperState.pattern];
+  const size = wallpaperResolutionSelect.value === 'auto' ? getDeviceExportSize() : (() => { const [w, h] = wallpaperResolutionSelect.value.split('x'); return { w, h }; })();
+  const esc = (t) => String(t).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  el.innerHTML = `Saves <b>${esc(st ? st.name : 'this wallpaper')}</b> at <b>${size.w}×${size.h}</b> — a still image, or a <b>${wallpaperState.videoSeconds || 10} s</b> video at 60 fps that loops seamlessly, moving <b>${wpMotionWord(wallpaperState.speed).toLowerCase()}</b>.`;
 }
 wallpaperResolutionSelect.addEventListener('change', updateWallpaperResolutionHint);
 window.addEventListener('resize', updateWallpaperResolutionHint);
@@ -4616,10 +5257,22 @@ const wpInteract = { ripples: [], tiltX: 0, tiltY: 0, targetX: 0, targetY: 0 };
 
 function resizeWallpaperCanvas() {
   const rect = wallpaperCanvas.getBoundingClientRect();
-  if (rect.width < 1 || rect.height < 1) return;
+  if (rect.width < 1 || rect.height < 1) return false;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  wallpaperCanvas.width = Math.max(1, Math.round(rect.width * dpr));
-  wallpaperCanvas.height = Math.max(1, Math.round(rect.height * dpr));
+  const W = Math.max(1, Math.round(rect.width * dpr)), H = Math.max(1, Math.round(rect.height * dpr));
+  if (wallpaperCanvas.width === W && wallpaperCanvas.height === H) return false;
+  wallpaperCanvas.width = W;
+  wallpaperCanvas.height = H;
+  return true;
+}
+/* The canvas's drawing size must follow its displayed size. Measuring only
+   on tab switch missed the moment the panel actually appears (the switch
+   animates), leaving a stretched 300×150 default — so watch it instead. */
+if (window.ResizeObserver) {
+  new ResizeObserver(() => {
+    if (activeTab !== 'wallpaper' && !wallpaperCanvas.classList.contains('fullscreen-canvas')) return;
+    if (resizeWallpaperCanvas() && !wallpaperState.live) drawWallpaperFrame(wallpaperFrozenT);
+  }).observe(wallpaperCanvas);
 }
 
 function drawWallpaperFrame(t) {
@@ -4713,7 +5366,7 @@ function activateWallpaperTab() {
 /* ---- style gallery ---- */
 const wallpaperStyleGrid = document.getElementById('wallpaperStyleGrid');
 const wallpaperStyleCats = document.getElementById('wallpaperStyleCats');
-let wallpaperStyleCat = 'glass';
+let wallpaperStyleCat = 'shader';
 function renderWallpaperStyleCats() {
   wallpaperStyleCats.innerHTML = '';
   WP_CATEGORIES.forEach(c => {
@@ -4752,6 +5405,7 @@ function drawWallpaperThumbs() {
   });
 }
 function selectWallpaperStyle(id) {
+  if (id === 'photo' && !wpPhoto) { pickWallpaperPhoto(); return; }
   if (!isWallpaperStyleAllowed(id)) {
     showToast(`${WP_STYLE_MAP[id].name} is a Pro feature — unlock for ₹39`);
     openProModal();
@@ -4772,6 +5426,7 @@ function syncWallpaperStyleUI() {
   });
   document.getElementById('wallpaperStyleName').textContent = st ? st.name : '';
   renderWallpaperParamSliders();
+  updateWallpaperSentence();
 }
 
 /* ---- Adjust: speed + the current style's own knobs ---- */
@@ -4795,10 +5450,61 @@ function renderWallpaperParamSliders() {
     });
     box.appendChild(row);
   });
+  if (wallpaperState.pattern === 'photo') {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-sm wp-photo-btn';
+    btn.textContent = wpPhoto ? '🖼 Change photo' : '🖼 Choose a photo';
+    btn.addEventListener('click', pickWallpaperPhoto);
+    box.appendChild(btn);
+  }
+}
+let wpPhotoInput = null;
+function pickWallpaperPhoto() {
+  if (!wpPhotoInput) {
+    wpPhotoInput = document.createElement('input');
+    wpPhotoInput.type = 'file';
+    wpPhotoInput.accept = 'image/*';
+    wpPhotoInput.hidden = true;
+    document.body.appendChild(wpPhotoInput);
+    wpPhotoInput.addEventListener('change', () => {
+      const f = wpPhotoInput.files && wpPhotoInput.files[0];
+      wpPhotoInput.value = '';
+      if (!f) return;
+      const url = URL.createObjectURL(f);
+      const img = new Image();
+      img.onload = () => { useImageAsWallpaper(img, false); URL.revokeObjectURL(url); };
+      img.onerror = () => { URL.revokeObjectURL(url); showToast('That file could not be opened as an image'); };
+      img.src = url;
+    });
+  }
+  wpPhotoInput.click();
+}
+/* Load an image as the wallpaper base and take the palette from it, so
+   bokeh, glass tints and the other colored effects match the photo. */
+async function useImageAsWallpaper(img, switchTab) {
+  if (!wpSetPhotoFromImage(img)) return;
+  try {
+    const cols = await extractDominantColors(img, 4);
+    if (cols && cols.length) {
+      const lum = (hex) => { const { r, g, b } = hexToRgb(hex); return relLuminance(r, g, b); };
+      const sorted = cols.slice().sort((a, b) => lum(a) - lum(b));
+      wallpaperState.colors = sorted;
+      wallpaperState.locked = sorted.map(() => false);
+      renderWallpaperColorsList();
+    }
+  } catch (e) { /* keep the current colors */ }
+  if (switchTab) { setActiveTab('wallpaper'); window.scrollTo({ top: 0 }); }
+  wallpaperState.pattern = 'photo';
+  syncWallpaperStyleUI();
+  refreshWallpaper();
+  scheduleWallpaperThumbs();
+  showToast('Photo set — try Effects › Stylize for ASCII or halftone');
 }
 wallpaperSpeedSlider.addEventListener('input', () => {
   wallpaperState.speed = Number(wallpaperSpeedSlider.value) / 10;
-  wallpaperSpeedValue.textContent = `${wallpaperState.speed.toFixed(1)}×`;
+  wallpaperSpeedValue.textContent = wpSpeedLabel();
+  updateWallpaperSentence();
 });
 
 /* ---- colors: chips with locks, background, harmony, saved palettes ---- */
@@ -5241,7 +5947,7 @@ btnWallpaperNewFrame.addEventListener('click', () => {
    share links, undo/redo, recents, projects, looks and packs. */
 function applyWallpaperStateToUI() {
   wallpaperSpeedSlider.value = Math.round(wallpaperState.speed * 10);
-  wallpaperSpeedValue.textContent = `${wallpaperState.speed.toFixed(1)}×`;
+  wallpaperSpeedValue.textContent = wpSpeedLabel();
   wallpaperHarmonySelect.value = wallpaperState.harmony || 'random';
   syncWallpaperBgUI();
   syncWallpaperStyleUI();
@@ -5374,6 +6080,7 @@ wallpaperVideoSeg.addEventListener('click', (e) => {
   syncWallpaperVideoUI();
 });
 function syncWallpaperVideoUI() {
+  updateWallpaperSentence();
   wallpaperVideoSeg.querySelectorAll('[data-seconds]').forEach(b => {
     const on = Number(b.dataset.seconds) === wallpaperState.videoSeconds;
     b.classList.toggle('active', on);
@@ -6203,6 +6910,7 @@ function renderExtractedPalette() {
   staggerIn(extractedPaletteEl);
 }
 
+document.getElementById('btnUseAsWallpaper').addEventListener('click', () => useImageAsWallpaper(imagePreview, true));
 document.getElementById('btnSendToPalette').addEventListener('click', () => {
   const count = clamp(extractedColors.length, 3, 8);
   paletteState.count = count;
@@ -6489,11 +7197,30 @@ function refreshProUI() {
 function openProModal() {
   refreshProUI();
   proOverlay.classList.add('open');
+  startProCards();
+}
+/* Live preview cards on the paywall: real Pro styles in your own colors. */
+let proCardsAnim = 0;
+function startProCards() {
+  cancelAnimationFrame(proCardsAnim);
+  const cards = [...proOverlay.querySelectorAll('.pro-card')];
+  if (!cards.length || isProUnlocked()) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  cards.forEach(c => { c.width = Math.round(84 * dpr); c.height = Math.round(134 * dpr); });
+  const t0 = performance.now();
+  const frame = (now) => {
+    if (!proOverlay.classList.contains('open')) return;
+    const t = 3 + (now - t0) / 1000;
+    cards.forEach((c, i) => wpRenderStyle(c.dataset.style, c.getContext('2d'), c.width, c.height, t, wallpaperState.colors, 1, WP_DEFAULT_PARAMS, 'pro' + i));
+    if (!prefersReducedMotionSafe()) proCardsAnim = requestAnimationFrame(frame);
+  };
+  proCardsAnim = requestAnimationFrame(frame);
 }
 function closeProModal() { proOverlay.classList.remove('open'); }
 
 document.getElementById('btnOpenPro').addEventListener('click', openProModal);
 document.getElementById('btnClosePro').addEventListener('click', closeProModal);
+document.getElementById('btnProContinueFree').addEventListener('click', closeProModal);
 proOverlay.addEventListener('click', (e) => { if (e.target === proOverlay) closeProModal(); });
 
 document.getElementById('btnRedeemLicense').addEventListener('click', async () => {

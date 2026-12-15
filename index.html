@@ -469,7 +469,7 @@
                 </div>
                 <button id="btnExportWallpaperVideo" class="btn">🎬 Save video</button>
               </div>
-              <p class="hint wp-save-hint">Full resolution, 60 fps, loops seamlessly.</p>
+              <p class="hint wp-save-hint wp-sentence" id="wallpaperSaveSentence" aria-live="polite">Full resolution, 60 fps, loops seamlessly.</p>
             </div>
           </div>
         </div>
@@ -484,7 +484,7 @@
           <div class="control-card">
             <label class="control-label">Adjust</label>
             <div class="wp-param">
-              <label class="control-label-row wp-param-label" for="wallpaperSpeedSlider"><span>Speed</span><span id="wallpaperSpeedValue" class="control-value">1.0×</span></label>
+              <label class="control-label-row wp-param-label" for="wallpaperSpeedSlider"><span>Speed</span><span id="wallpaperSpeedValue" class="control-value">Lively · 1.0×</span></label>
               <input type="range" id="wallpaperSpeedSlider" min="2" max="30" value="10" class="slider">
             </div>
             <div id="wallpaperParamSliders"></div>
@@ -638,6 +638,7 @@
 
         <div class="image-actions" id="imageActions" hidden>
           <button id="btnSendToPalette" class="btn btn-primary">Send to Palette Studio →</button>
+          <button id="btnUseAsWallpaper" class="btn">🖼 Use as wallpaper → ASCII, halftone, live</button>
           <button id="btnCompareExtractions" class="btn" hidden>⇄ Compare with previous image</button>
           <button id="btnAnotherImage" class="btn">Choose another image</button>
         </div>
@@ -812,22 +813,31 @@
   <button id="btnClosePro" class="fullscreen-close" aria-label="Close">✕</button>
   <div class="pro-modal">
     <div id="proLockedView">
-      <h2 class="pro-title">⭐ Gradii Pro</h2>
-      <p class="pro-price">₹39 <span>one-time · yours forever</span></p>
-      <ul class="pro-features">
-        <li>No "Made with Gradii" watermark on exports</li>
-        <li>4K/8K and every resolution preset</li>
-        <li>Every wallpaper style, 15s &amp; 30s live wallpapers</li>
-        <li>Pro themes, unlocked</li>
-        <li>Unlimited saved palettes</li>
-      </ul>
-      <a id="proUpiLink" class="btn btn-primary pro-pay-btn" href="upi://pay?pa=pbadhniwalla@okaxis&pn=Gradii&am=39&cu=INR&tn=Gradii%20Pro" target="_blank" rel="noopener">Pay ₹39 via GPay / UPI</a>
-      <p class="hint pro-hint">After paying, email your payment screenshot/reference to <strong id="proEmailAddr">peruswag107@gmail.com</strong> — you'll get a license key back to paste in below.</p>
-      <div class="pro-redeem-row">
-        <input type="text" id="proLicenseInput" class="text-input" placeholder="Paste your license key">
-        <button id="btnRedeemLicense" class="btn">Redeem</button>
+      <div class="pro-fan" aria-hidden="true">
+        <canvas class="pro-card" width="150" height="240" data-style="glSatin"></canvas>
+        <canvas class="pro-card" width="150" height="240" data-style="glIridescent"></canvas>
+        <canvas class="pro-card" width="150" height="240" data-style="glPolar"></canvas>
       </div>
-      <p class="hint pro-error" id="proRedeemError" hidden></p>
+      <h2 class="pro-title">Unlock every look</h2>
+      <p class="pro-price">₹39 <span>once · no subscription · yours forever</span></p>
+      <ul class="pro-features">
+        <li><span class="pro-ico" aria-hidden="true">✦</span>All 40+ wallpaper styles, including Signature shaders</li>
+        <li><span class="pro-ico" aria-hidden="true">⤢</span>4K, 8K and every size preset</li>
+        <li><span class="pro-ico" aria-hidden="true">▶</span>15 s and 30 s live wallpapers</li>
+        <li><span class="pro-ico" aria-hidden="true">◎</span>No watermark on exports</li>
+        <li><span class="pro-ico" aria-hidden="true">◆</span>Pro themes and unlimited saved palettes</li>
+      </ul>
+      <a id="proUpiLink" class="btn btn-primary pro-pay-btn" href="upi://pay?pa=pbadhniwalla@okaxis&pn=Gradii&am=39&cu=INR&tn=Gradii%20Pro" target="_blank" rel="noopener">Unlock Pro for ₹39</a>
+      <button type="button" id="btnProContinueFree" class="pro-free-btn">Continue for free</button>
+      <details class="pro-key">
+        <summary>Have a license key?</summary>
+        <p class="hint pro-hint">Paid with GPay / UPI? Email the payment reference to <strong id="proEmailAddr">peruswag107@gmail.com</strong> and you'll get a key to paste here.</p>
+        <div class="pro-redeem-row">
+          <input type="text" id="proLicenseInput" class="text-input" placeholder="Paste your license key" aria-label="License key">
+          <button id="btnRedeemLicense" class="btn">Redeem</button>
+        </div>
+        <p class="hint pro-error" id="proRedeemError" hidden></p>
+      </details>
     </div>
     <div id="proUnlockedView" hidden>
       <h2 class="pro-title">⭐ Gradii Pro — Unlocked</h2>
