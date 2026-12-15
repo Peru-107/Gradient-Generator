@@ -3778,6 +3778,8 @@ function wpTextOverlay(ctx, w, h, fx) {
 
 /* Effect settings, shared by the Gradient, Mesh and Wallpaper studios.
    0–1 amounts; object counts for glass/bokeh/sparkles come from them. */
+const WP_WARP_KINDS = ['pinch', 'bulge', 'twirl', 'polar', 'kaleido', 'ripple', 'fisheye', 'mirror'];
+const WP_BLUR_KINDS = ['tiltshift', 'spin', 'zoom', 'motion', 'progressive', 'soft'];
 const WP_STYLIZE_MODES = { pixel: 1, dither: 2, halftone: 3, ascii: 4, led: 5, lego: 6, mosaic: 7, hex: 8, engrave: 9, thermal: 10, neon: 11, crt: 12 };
 const WP_SHEET_KINDS = ['reeded', 'ripple', 'frosted', 'blocks', 'lens', 'crystal'];
 const WP_FX_DEFAULT = {
@@ -3788,11 +3790,13 @@ const WP_FX_DEFAULT = {
   texture: 'none', textureAmount: 0.5,
   duotone: null,
   tone: false, toneHue: 0.5, toneSat: 0.5, toneContrast: 0.5, toneBright: 0.5, posterize: 0, solarize: 0,
-  chroma: 0, stylize: 'none', stylizeSize: 0.4, asciiInk: 'original', asciiSet: 'classic', asciiChars: '.:-=+*#%@',
+  chroma: 0, stylize: 'none', stylizeSize: 0.4, asciiInk: 'original', asciiSet: 'classic', asciiChars: '.:-=+*#%@', asciiInvert: 'off', asciiContrast: 0.27, asciiBg: 'auto', asciiMotion: 'still', asciiOpacity: 1,
   light: 'none', lightAmount: 0.6, lightAngle: 0.5,
   particles: 'none', particleAmount: 0.4, particleSize: 0.4,
   pattern: 'none', patternAmount: 0.4, patternSize: 0.3,
   waves: 0, wavesSize: 0.4,
+  warp: 'none', warpAmount: 0.5, blur: 'none', blurAmount: 0.5, blurFocus: 0.5, bloom: 0, bloomThreshold: 0.6,
+  film: 0, filmScratches: 0.4, filmFlicker: 0.3, filmWeave: 0.2,
   sheet: 'none', sheetSize: 0.5, sheetDepth: 0.5, sheetAngle: 0, sheetSpectrum: 0.3, sheetShine: 0.5, sheetShade: 0.4, sheetFrost: 0.15, sheetHaze: 0, sheetSpeed: 0,
   text: '', textFont: 'sans', textSize: 0.4, textPos: 'center', textColor: 'auto',
 };
@@ -3976,6 +3980,8 @@ const FX_CHIPS = [
       { prop: 'lightAmount', label: 'Strength', min: 1 },
       { prop: 'lightAngle', label: 'Direction', when: fx => fx.light === 'rays' },
     ] },
+  { key: 'bloom', group: 'light', label: 'Bloom', isOn: fx => fx.bloom > 0, on: fx => { fx.bloom = 0.5; }, off: fx => { fx.bloom = 0; },
+    controls: [{ prop: 'bloom', label: 'Strength', min: 1 }, { prop: 'bloomThreshold', label: 'Only the brightest' }] },
   { key: 'leak', group: 'light', label: 'Light leak', isOn: fx => fx.leak > 0, on: fx => { fx.leak = 0.45; }, off: fx => { fx.leak = 0; },
     controls: [{ prop: 'leak', label: 'Strength', min: 1 }] },
   { key: 'flare', group: 'light', label: 'Lens flare', isOn: fx => fx.flare > 0, on: fx => { fx.flare = 0.6; }, off: fx => { fx.flare = 0; },
@@ -4004,6 +4010,11 @@ const FX_CHIPS = [
       { prop: 'sheetHaze', label: 'Haze' },
       { prop: 'sheetSpeed', label: 'Drift' },
     ] },
+  { key: 'warp', group: 'surface', label: 'Distort', isOn: fx => WP_WARP_KINDS.includes(fx.warp), on: fx => { fx.warp = 'twirl'; }, off: fx => { fx.warp = 'none'; },
+    controls: [
+      { type: 'select', prop: 'warp', label: 'Kind', options: [['twirl', 'Twirl'], ['pinch', 'Pinch'], ['bulge', 'Bulge'], ['ripple', 'Ripple rings'], ['kaleido', 'Kaleidoscope'], ['polar', 'Polar'], ['fisheye', 'Fisheye / CRT'], ['mirror', 'Mirror']] },
+      { prop: 'warpAmount', label: 'Strength', when: fx => fx.warp !== 'mirror' },
+    ] },
   { key: 'rain', group: 'surface', label: 'Rain on glass', isOn: fx => fx.rain > 0, on: fx => { fx.rain = 0.5; }, off: fx => { fx.rain = 0; },
     controls: [{ prop: 'rain', label: 'Amount', min: 1 }] },
   { key: 'waves', group: 'surface', label: 'Waves', isOn: fx => fx.waves > 0, on: fx => { fx.waves = 0.5; }, off: fx => { fx.waves = 0; },
@@ -4019,15 +4030,29 @@ const FX_CHIPS = [
       { type: 'select', prop: 'texture', label: 'Kind', options: [['paper', 'Paper'], ['halftone', 'Halftone'], ['scanlines', 'Scanlines'], ['holo', 'Holographic']] },
       { prop: 'textureAmount', label: 'Strength', min: 1 },
     ] },
-  { key: 'stylize', group: 'look', label: 'Stylize', isOn: fx => fx.stylize && fx.stylize !== 'none', on: fx => { fx.stylize = 'ascii'; }, off: fx => { fx.stylize = 'none'; },
+  { key: 'stylize', group: 'look', label: 'ASCII & stylize', isOn: fx => fx.stylize && fx.stylize !== 'none', on: fx => { fx.stylize = 'ascii'; }, off: fx => { fx.stylize = 'none'; },
     controls: [
       { type: 'select', prop: 'stylize', label: 'Look', options: [['ascii', 'ASCII'], ['pixel', 'Pixels'], ['dither', 'Dither'], ['halftone', 'Halftone print'], ['led', 'LED matrix'], ['lego', 'Bricks'], ['mosaic', 'Mosaic'], ['hex', 'Hex tiles'], ['engrave', 'Engraving'], ['thermal', 'Thermal camera'], ['neon', 'Neon edges'], ['crt', 'CRT screen']] },
       { prop: 'stylizeSize', label: 'Cell size', when: fx => fx.stylize !== 'thermal' },
       { type: 'select', prop: 'asciiSet', label: 'Characters', when: fx => fx.stylize === 'ascii', options: [['classic', 'Classic'], ['dense', 'Detailed'], ['blocks', 'Blocks ░▒▓'], ['braille', 'Braille ⣿'], ['binary', 'Binary 01'], ['kana', 'Katakana'], ['symbols', 'Dots ●'], ['custom', 'My own…']] },
       { type: 'text', prop: 'asciiChars', label: 'Light → dark', when: fx => fx.stylize === 'ascii' && fx.asciiSet === 'custom' },
-      { type: 'select', prop: 'asciiInk', label: 'Colors', when: fx => fx.stylize === 'ascii', options: [['original', 'Original'], ['terminal', 'Terminal green'], ['paper', 'Ink on paper']] },
+      { type: 'select', prop: 'asciiInk', label: 'Colors', when: fx => fx.stylize === 'ascii', options: [['original', 'Original'], ['terminal', 'Terminal green'], ['amber', 'Amber monitor'], ['mono', 'White on black'], ['paper', 'Ink on paper']] },
+      { type: 'select', prop: 'asciiBg', label: 'Behind the text', when: fx => fx.stylize === 'ascii', options: [['auto', 'Matches colors'], ['black', 'Black'], ['dim', 'Dimmed picture'], ['image', 'Full picture']] },
+      { type: 'select', prop: 'asciiMotion', label: 'Motion', when: fx => fx.stylize === 'ascii', options: [['still', 'Still'], ['shimmer', 'Shimmer'], ['rain', 'Digital rain']] },
+      { type: 'select', prop: 'asciiInvert', label: 'Invert', when: fx => fx.stylize === 'ascii', options: [['off', 'Bright = dense'], ['on', 'Dark = dense']] },
+      { prop: 'asciiContrast', label: 'Contrast', when: fx => fx.stylize === 'ascii' },
+      { prop: 'asciiOpacity', label: 'Character strength', when: fx => fx.stylize === 'ascii' },
       { type: 'action', action: 'asciiCopy', label: '📋 Copy as text', when: fx => fx.stylize === 'ascii' },
       { type: 'action', action: 'asciiHtml', label: '</> Copy as HTML', when: fx => fx.stylize === 'ascii' },
+      { type: 'action', action: 'asciiTxt', label: '⬇ Save .txt', when: fx => fx.stylize === 'ascii' },
+    ] },
+  { key: 'blur', group: 'look', label: 'Blur', isOn: fx => WP_BLUR_KINDS.includes(fx.blur), on: fx => { fx.blur = 'tiltshift'; }, off: fx => { fx.blur = 'none'; },
+    controls: [
+      { type: 'select', prop: 'blur', label: 'Kind', options: [['tiltshift', 'Tilt-shift'], ['soft', 'Soft focus'], ['zoom', 'Zoom'], ['spin', 'Spin'], ['motion', 'Motion streak'], ['progressive', 'Fade blur']] },
+      { prop: 'blurAmount', label: 'Strength', min: 1 },
+      { prop: 'blurFocus', label: 'Focus line', when: fx => fx.blur === 'tiltshift' },
+      { prop: 'blurFocus', label: 'Direction', when: fx => fx.blur === 'motion' },
+      { prop: 'blurFocus', label: 'Sharp at top ↔ bottom', when: fx => fx.blur === 'progressive' },
     ] },
   { key: 'tone', group: 'look', label: 'Tone', isOn: fx => !!fx.tone, on: fx => { fx.tone = true; }, off: fx => { fx.tone = false; fx.posterize = 0; fx.solarize = 0; },
     controls: [
@@ -4042,6 +4067,8 @@ const FX_CHIPS = [
     controls: [{ prop: 'chroma', label: 'Split', min: 1 }] },
   { key: 'duotone', group: 'look', label: 'Duotone', only: 'wallpaper', isOn: fx => !!fx.duotone, on: fx => { fx.duotone = { shadow: '#160f2e', highlight: '#ff9ecf' }; }, off: fx => { fx.duotone = null; },
     controls: [{ type: 'duotone' }] },
+  { key: 'film', group: 'look', label: 'Old film', isOn: fx => fx.film > 0, on: fx => { fx.film = 0.5; }, off: fx => { fx.film = 0; },
+    controls: [{ prop: 'film', label: 'Dust', min: 1 }, { prop: 'filmScratches', label: 'Scratches' }, { prop: 'filmFlicker', label: 'Flicker' }, { prop: 'filmWeave', label: 'Gate weave' }] },
   { key: 'grain', group: 'look', label: 'Grain', isOn: fx => fx.grain > 0, on: fx => { fx.grain = 0.2; }, off: fx => { fx.grain = 0; }, controls: [{ prop: 'grain', label: 'Amount', min: 1 }] },
   { key: 'vignette', group: 'look', label: 'Vignette', isOn: fx => fx.vignette > 0, on: fx => { fx.vignette = 0.35; }, off: fx => { fx.vignette = 0; }, controls: [{ prop: 'vignette', label: 'Amount', min: 1 }] },
   { key: 'particles', group: 'add', label: 'Particles', isOn: fx => fx.particles && fx.particles !== 'none', on: fx => { fx.particles = 'snow'; }, off: fx => { fx.particles = 'none'; },
@@ -4100,7 +4127,9 @@ function fxAsciiGrid(studio, fx, cols) {
     for (let i = 0; i < cols; i++) {
       const k = (y * cols + i) * 4;
       const L = (0.2126 * d[k] + 0.7152 * d[k + 1] + 0.0722 * d[k + 2]) / 255;
-      const t = Math.min(0.999, Math.max(0, (L - 0.04) / 0.76));
+      const Lc = Math.min(1, Math.max(0, (L - 0.5) * (0.4 + (fx.asciiContrast ?? 0.27) * 2.2) + 0.5));
+      let t = Math.min(0.999, Math.max(0, (Lc - 0.04) / 0.76));
+      if (fx.asciiInvert === 'on') t = 0.999 - t;
       const ch = chars[Math.floor(t * chars.length)];
       line += ch; lc.push([d[k], d[k + 1], d[k + 2]]);
     }
@@ -4109,6 +4138,11 @@ function fxAsciiGrid(studio, fx, cols) {
   return { lines, colors };
 }
 const FX_ACTIONS = {
+  asciiTxt(studio, fx) {
+    const { lines } = fxAsciiGrid(studio, fx, 120);
+    downloadBlob(lines.join('\n') + '\n', `gradii-ascii-${Date.now()}.txt`, 'text/plain;charset=utf-8');
+    if (typeof showToast === 'function') showToast('ASCII art saved as a .txt file');
+  },
   asciiCopy(studio, fx) {
     const { lines } = fxAsciiGrid(studio, fx, 96);
     copyText(lines.join('\n'), 'ASCII art copied — paste it anywhere');
@@ -4464,6 +4498,12 @@ uniform vec2 u_wave;     // displacement amount, wavelength
 uniform vec4 u_sheet;    // glass sheet: kind (0 off), size, depth, angle
 uniform vec4 u_sheet2;   // spectrum, shine, shade, frost
 uniform vec2 u_sheet3;   // haze, drift speed
+uniform vec2 u_warp;     // distort kind (0 off), amount
+uniform vec3 u_blur;     // blur kind (0 off), amount, focus / angle
+uniform vec2 u_bloom;    // amount, threshold
+uniform vec4 u_film;     // dust, scratches, flicker, weave
+uniform vec4 u_ascii;    // invert, contrast, background, motion
+uniform vec2 u_ascii2;   // character opacity
 vec3 srcBase(vec2 uv){
   if (u_wave.x > 0.0) {
     float f = 4.0 + (1.0 - u_wave.y) * 14.0;
@@ -4522,7 +4562,7 @@ vec3 gsField(vec2 uv){
   vec2 nw = vec2(ca * n.x - sa * n.y, sa * n.x + ca * n.y);  /* back to screen space */
   return vec3(nw, clamp(n.x * 0.7 + n.y * 0.7, -1.0, 1.0));
 }
-vec3 src(vec2 uv){
+vec3 srcSheet(vec2 uv){
   if (u_sheet.x < 0.5) return srcBase(uv);
   vec3 f = gsField(uv);
   vec2 asp = vec2(u_res.x / u_res.y, 1.0);
@@ -4541,6 +4581,108 @@ vec3 src(vec2 uv){
   float shade = pow(max(0.0, -f.z), 2.0) * u_sheet2.z;
   c = c * (1.0 - 0.55 * shade) + shine * 0.55;
   c = mix(c, vec3(0.94, 0.95, 0.98), u_sheet3.x * 0.4);
+  return c;
+}
+/* Lens distortions: remap where each pixel reads from. */
+vec2 warpUV(vec2 uv){
+  float k = u_warp.x;
+  if (k < 0.5) return uv;
+  float a = u_warp.y;
+  vec2 asp = vec2(u_res.x / u_res.y, 1.0);
+  vec2 p = (uv - 0.5) * asp;
+  float r = length(p);
+  if (k < 1.5) {                       /* pinch: center pulled inward */
+    float w = 1.0 - min(r * r * 2.2, 1.0);
+    p *= 1.0 + a * 0.9 * w;
+  } else if (k < 2.5) {                /* bulge / spherize */
+    float w = 1.0 - min(r * r * 2.2, 1.0);
+    p *= 1.0 - a * 0.6 * w;
+  } else if (k < 3.5) {                /* twirl */
+    float R = 0.75;
+    float t = max(0.0, 1.0 - r / R);
+    float ang = a * 7.0 * t * t + 0.15 * a * sin(u_time * 0.5);
+    float c = cos(ang), s2 = sin(ang);
+    p = vec2(c * p.x - s2 * p.y, s2 * p.x + c * p.y);
+  } else if (k < 4.5) {                /* polar coordinates */
+    vec2 pol = vec2(atan(p.y, p.x) / 6.28318 + 0.5, r * 1.35);
+    vec2 q = (pol - 0.5) * asp;
+    p = mix(p, q, a);
+  } else if (k < 5.5) {                /* kaleidoscope */
+    float n = 3.0 + floor(a * 9.0);
+    float seg = 6.28318 / n;
+    float ang = atan(p.y, p.x) + u_time * 0.05;
+    ang = mod(ang, seg);
+    ang = abs(ang - seg * 0.5);
+    p = r * vec2(cos(ang), sin(ang));
+  } else if (k < 6.5) {                /* ripple rings */
+    float rr = r + a * 0.025 * sin(r * 70.0 - u_time * 2.0);
+    p = r > 1e-4 ? p / r * rr : p;
+  } else if (k < 7.5) {                /* fisheye / CRT bow */
+    p *= 1.0 + a * 0.55 * dot(p, p);
+  } else {                             /* mirror */
+    p.x = -abs(p.x) * (1.0 - a * 0.0);
+  }
+  return p / asp + 0.5;
+}
+float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+vec3 src(vec2 uv0){
+  vec2 uv = uv0;
+  if (u_film.w > 0.0) uv += vec2(snoise(vec3(0.0, 1.0, floor(u_time * 12.0) * 0.37)), snoise(vec3(5.0, 2.0, floor(u_time * 12.0) * 0.41))) * u_film.w * 0.004;
+  uv = warpUV(uv);
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
+    if (u_warp.x > 6.5 && u_warp.x < 7.5) return vec3(0.0);
+    uv = clamp(uv, 0.0, 1.0);
+  }
+  vec3 c;
+  if (u_blur.x < 0.5) {
+    c = srcSheet(uv);
+  } else {
+    vec2 asp = vec2(u_res.x / u_res.y, 1.0);
+    float k = u_blur.x, a = u_blur.y;
+    float amt = 0.0;
+    vec2 dir = vec2(0.0);
+    if (k < 1.5) amt = smoothstep(0.08, 0.45, abs(uv.y - u_blur.z)) * a * 0.03;
+    else if (k < 4.5) amt = a;
+    else if (k < 5.5) amt = smoothstep(0.0, 1.0, mix(uv.y, 1.0 - uv.y, step(0.5, u_blur.z))) * a * 0.035;
+    else amt = a * 0.02;
+    vec3 acc = vec3(0.0);
+    float wsum = 0.0;
+    for (int i = 0; i < 12; i++) {
+      float fi = float(i);
+      float tt = (fi + 0.5) / 12.0 - 0.5;
+      vec2 o;
+      if (k > 1.5 && k < 2.5) {        /* spin around the center */
+        vec2 p = (uv - 0.5) * asp;
+        float ang = tt * amt * 0.25;
+        o = vec2(cos(ang) * p.x - sin(ang) * p.y, sin(ang) * p.x + cos(ang) * p.y) / asp + 0.5 - uv;
+      } else if (k > 2.5 && k < 3.5) { /* zoom toward the center */
+        o = (uv - 0.5) * tt * amt * 0.18;
+      } else if (k > 3.5 && k < 4.5) { /* motion streak */
+        float ang = u_blur.z * 3.14159;
+        o = vec2(cos(ang), sin(ang)) * tt * amt * 0.06 / asp;
+      } else {                         /* disc taps: tilt-shift, progressive, soft */
+        float rr = sqrt((fi + 0.5) / 12.0);
+        float ang = fi * 2.39996;
+        o = vec2(cos(ang), sin(ang)) * rr * amt / asp;
+      }
+      float wgt = 1.0 - abs(tt) * 0.6;
+      acc += srcSheet(clamp(uv + o, 0.0, 1.0)) * wgt;
+      wsum += wgt;
+    }
+    c = acc / wsum;
+  }
+  if (u_bloom.x > 0.0) {
+    vec3 b = vec3(0.0);
+    vec2 asp = vec2(u_res.x / u_res.y, 1.0);
+    for (int i = 0; i < 10; i++) {
+      float fi = float(i);
+      float rr = 0.012 + 0.05 * sqrt((fi + 0.5) / 10.0);
+      vec2 o = vec2(cos(fi * 2.39996), sin(fi * 2.39996)) * rr / asp;
+      vec3 sc = srcBase(clamp(uv + o, 0.0, 1.0));
+      b += max(sc - u_bloom.y, 0.0) / max(1.0 - u_bloom.y, 0.05);
+    }
+    c += b / 10.0 * u_bloom.x * 1.4;
+  }
   return c;
 }
 float luma(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
@@ -4582,15 +4724,43 @@ void main(){
     vec2 cellId = floor(px / u_cell);
     vec2 c = (cellId + 0.5) * u_cell;
     vec3 s = src(c / u_res);
-    float L = smoothstep(0.04, 0.8, luma(s));
-    float gi = floor(clamp(L, 0.0, 0.999) * u_glyphN);
+    float L = luma(s);
+    L = clamp((L - 0.5) * (0.4 + u_ascii.y * 2.2) + 0.5, 0.0, 1.0);
+    L = smoothstep(0.04, 0.8, L);
+    if (u_ascii.x > 0.5) L = 1.0 - L;
+    float gl = L;
+    float lit = 0.0;
+    if (u_ascii.w > 0.5 && u_ascii.w < 1.5) {
+      gl += (hash12(cellId + floor(u_time * 9.0) * 1.37) - 0.5) * 0.22;   /* shimmer: glyphs flicker */
+    } else if (u_ascii.w > 1.5) {
+      float rows = u_res.y / u_cell;                                       /* rain: falling bright heads */
+      float sp = 0.35 + hash12(vec2(cellId.x, 2.0)) * 0.9;
+      float head = fract(u_time * sp * 0.22 + hash12(vec2(cellId.x, 9.0)));
+      float yy = 1.0 - (cellId.y + 0.5) / rows;
+      float d = fract(yy - head + 1.0);
+      d = 1.0 - d;
+      lit = exp(-d * rows * 0.12) * step(0.0, d);
+      gl = max(gl * 0.75, lit);
+      if (lit > 0.3) gl = hash12(cellId + floor(u_time * 14.0));
+    }
+    float gi = floor(clamp(gl, 0.0, 0.999) * u_glyphN);
     vec2 local = fract(px / u_cell);
     vec2 guv = vec2((gi + local.x) / u_glyphN, local.y);
     float m = texture2D(u_glyphs, guv).r;
-    vec3 ink = u_ink < 0.5 ? s * 1.25 + 0.08 : (u_ink < 1.5 ? vec3(0.35, 1.0, 0.45) * (0.45 + 0.75 * L) : vec3(0.08));
-    vec3 bgc = u_ink < 0.5 ? s * 0.12 + 0.015 : (u_ink < 1.5 ? vec3(0.01, 0.03, 0.015) : vec3(0.96, 0.95, 0.91));
-    if (u_ink > 1.5) m = texture2D(u_glyphs, vec2((floor((1.0 - clamp(L, 0.0, 0.999)) * u_glyphN) + local.x) / u_glyphN, local.y)).r;
-    col = mix(bgc, ink, m);
+    float Lb = 0.45 + 0.75 * L;
+    vec3 ink;
+    if (u_ink < 0.5) ink = s * 1.25 + 0.08;
+    else if (u_ink < 1.5) ink = vec3(0.35, 1.0, 0.45) * Lb;
+    else if (u_ink < 2.5) ink = vec3(0.08);
+    else if (u_ink < 3.5) ink = vec3(1.0, 0.68, 0.18) * Lb;
+    else ink = vec3(0.93) * Lb;
+    ink += lit * vec3(0.55, 0.65, 0.55);
+    vec3 bgc = u_ink < 0.5 ? s * 0.12 + 0.015 : (u_ink < 1.5 ? vec3(0.01, 0.03, 0.015) : (u_ink < 2.5 ? vec3(0.96, 0.95, 0.91) : (u_ink < 3.5 ? vec3(0.04, 0.025, 0.0) : vec3(0.02))));
+    if (u_ascii.z > 0.5 && u_ascii.z < 1.5) bgc = vec3(0.0);
+    else if (u_ascii.z > 1.5 && u_ascii.z < 2.5) bgc = s * 0.38;
+    else if (u_ascii.z > 2.5) bgc = s;
+    if (u_ink > 1.5 && u_ink < 2.5) m = texture2D(u_glyphs, vec2((floor((1.0 - clamp(gl, 0.0, 0.999)) * u_glyphN) + local.x) / u_glyphN, local.y)).r;
+    col = mix(bgc, ink, m * u_ascii2.x);
   } else if (u_mode < 5.5) {
     /* LED matrix: round lamps on a dark board */
     vec2 c = (floor(px / u_cell) + 0.5) * u_cell;
@@ -4690,6 +4860,19 @@ void main(){
   }
   if (u_post.x > 1.0) col = floor(clamp(col, 0.0, 1.0) * (u_post.x - 1.0) + 0.5) / (u_post.x - 1.0);
   if (u_post.y > 0.0) { vec3 cc = clamp(col, 0.0, 1.0); float th = 1.0 - u_post.y * 0.6; col = mix(cc, vec3(1.0) - cc, step(vec3(th), cc)); }
+  if (u_film.x + u_film.y + u_film.z > 0.0) {
+    float fr = floor(u_time * 12.0);
+    vec2 asp = vec2(u_res.x / u_res.y, 1.0);
+    vec2 g = v_uv * asp * 90.0;
+    float dn = hash12(floor(g) + fr * 7.13);
+    float speck = step(1.0 - u_film.x * 0.012, dn) * (1.0 - smoothstep(0.15, 0.5, length(fract(g) - 0.5)));
+    float lint = smoothstep(0.03, 0.0, abs(snoise(vec3(v_uv * asp * 3.0, fr * 0.9)) - 0.6)) * step(0.55, hash12(vec2(fr, 3.0))) * u_film.x;
+    col = mix(col, vec3(0.05), clamp(speck + lint * 0.7, 0.0, 1.0) * 0.85);
+    float sx = hash12(vec2(fr, 1.7));
+    float line = (1.0 - smoothstep(0.0, 0.0012, abs(v_uv.x - sx))) * step(0.45, hash12(vec2(fr, 9.1))) * u_film.y;
+    col += line * 0.35;
+    col *= 1.0 + (hash12(vec2(fr, 4.4)) - 0.5) * u_film.z * 0.18;
+  }
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`;
 
@@ -4846,7 +5029,7 @@ function wpGLGlyphs(chars) {
   return (WPGL.glyphCache[chars] = { tex, n: list.length });
 }
 function wpGLPostActive(fx) {
-  return !!fx && (fx.tone || fx.chroma > 0 || fx.waves > 0 || (fx.stylize && fx.stylize !== 'none') || WP_SHEET_KINDS.includes(fx.sheet));
+  return !!fx && (fx.tone || fx.chroma > 0 || fx.waves > 0 || fx.bloom > 0 || fx.film > 0 || WP_WARP_KINDS.includes(fx.warp) || WP_BLUR_KINDS.includes(fx.blur) || (fx.stylize && fx.stylize !== 'none') || WP_SHEET_KINDS.includes(fx.sheet));
 }
 /* Runs the post pass over whatever is on ctx and writes the result back. */
 function wpGLPost(ctx, w, h, fx, t) {
@@ -4886,9 +5069,17 @@ function wpGLPost(ctx, w, h, fx, t) {
   if (L.u_sheet) gl.uniform4f(L.u_sheet, sk > 0 ? sk : 0, fx.sheetSize ?? 0.5, fx.sheetDepth ?? 0.5, fx.sheetAngle || 0);
   if (L.u_sheet2) gl.uniform4f(L.u_sheet2, fx.sheetSpectrum ?? 0.3, fx.sheetShine ?? 0.5, fx.sheetShade ?? 0.4, fx.sheetFrost ?? 0.15);
   if (L.u_sheet3) gl.uniform2f(L.u_sheet3, fx.sheetHaze || 0, fx.sheetSpeed || 0);
+  const wk = WP_WARP_KINDS.indexOf(fx.warp) + 1;
+  if (L.u_warp) gl.uniform2f(L.u_warp, wk > 0 ? wk : 0, fx.warpAmount ?? 0.5);
+  const bk = WP_BLUR_KINDS.indexOf(fx.blur) + 1;
+  if (L.u_blur) gl.uniform3f(L.u_blur, bk > 0 ? bk : 0, fx.blurAmount ?? 0.5, fx.blurFocus ?? 0.5);
+  if (L.u_bloom) gl.uniform2f(L.u_bloom, fx.bloom || 0, 0.35 + (fx.bloomThreshold ?? 0.6) * 0.5);
+  if (L.u_film) gl.uniform4f(L.u_film, fx.film || 0, fx.film > 0 ? (fx.filmScratches ?? 0.4) : 0, fx.film > 0 ? (fx.filmFlicker ?? 0.3) : 0, fx.film > 0 ? (fx.filmWeave ?? 0.2) : 0);
   if (L.u_mode) gl.uniform1f(L.u_mode, mode);
   if (L.u_cell) gl.uniform1f(L.u_cell, cell);
-  if (L.u_ink) gl.uniform1f(L.u_ink, { original: 0, terminal: 1, paper: 2 }[fx.asciiInk] || 0);
+  if (L.u_ink) gl.uniform1f(L.u_ink, { original: 0, terminal: 1, paper: 2, amber: 3, mono: 4 }[fx.asciiInk] || 0);
+  if (L.u_ascii) gl.uniform4f(L.u_ascii, fx.asciiInvert === 'on' ? 1 : 0, fx.asciiContrast ?? 0.27, { auto: 0, black: 1, dim: 2, image: 3 }[fx.asciiBg] || 0, { still: 0, shimmer: 1, rain: 2 }[fx.asciiMotion] || 0);
+  if (L.u_ascii2) gl.uniform2f(L.u_ascii2, 0.25 + 0.75 * (fx.asciiOpacity ?? 1), 0);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   wpGLBlit(ctx, w, h, W, H, mode === 0 || W !== w);
 }
