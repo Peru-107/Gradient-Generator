@@ -20,6 +20,8 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 </head>
 <body>
+<canvas class="glass-ambient" id="glassAmbient" width="48" height="36" aria-hidden="true"></canvas>
+<div class="glass-ambient-scrim" aria-hidden="true"></div>
 <div class="bg-orbs" aria-hidden="true">
   <span class="orb orb-calm orb-1"></span>
   <span class="orb orb-calm orb-2"></span>
@@ -62,6 +64,8 @@
         <button id="themeToggle" class="icon-btn" title="Choose theme">🌙</button>
         <div class="dropdown-menu theme-menu" id="themeMenu">
           <div class="theme-menu-group">Studio looks</div>
+          <button data-theme-choice="glass"><span class="theme-swatch theme-swatch-glass"></span>Glass</button>
+          <button data-theme-choice="console"><span class="theme-swatch theme-swatch-console"></span>Console</button>
           <button data-theme-choice="darkroom"><span class="theme-swatch theme-swatch-darkroom"></span>Darkroom</button>
           <button data-theme-choice="paintchip"><span class="theme-swatch theme-swatch-paintchip"></span>Paint Chip</button>
           <button data-theme-choice="prism"><span class="theme-swatch theme-swatch-prism"></span>Prism</button>

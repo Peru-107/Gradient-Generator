@@ -617,9 +617,10 @@ function voiceToast(msg) {
 
 const themeToggle = document.getElementById('themeToggle');
 const themeMenu = document.getElementById('themeMenu');
-const THEME_NAMES = ['light', 'dark', 'aurora', 'bento', 'editorial', 'neon', 'outline', 'darkroom', 'paintchip', 'prism', 'specsheet'];
-const THEME_ICON = { light: '🌙', dark: '✦', aurora: '☀', bento: '◧', editorial: '—', neon: '⌁', outline: '◐', system: '🖥', darkroom: '◉', paintchip: '▤', prism: '◈', specsheet: '▦' };
+const THEME_NAMES = ['glass', 'console', 'light', 'dark', 'aurora', 'bento', 'editorial', 'neon', 'outline', 'darkroom', 'paintchip', 'prism', 'specsheet'];
+const THEME_ICON = { glass: '◍', console: '▣', light: '🌙', dark: '✦', aurora: '☀', bento: '◧', editorial: '—', neon: '⌁', outline: '◐', system: '🖥', darkroom: '◉', paintchip: '▤', prism: '◈', specsheet: '▦' };
 const THEME_LABEL = {
+  glass: 'Glass', console: 'Console',
   light: 'Light', dark: 'Dark', aurora: 'Aurora Bento',
   bento: 'Bento Studio', editorial: 'Soft Editorial', neon: 'Neon Console',
   outline: 'High Contrast', system: 'Match System',
@@ -645,6 +646,7 @@ function isThemeUnlocked(theme) {
 }
 
 const THEME_BAR_BG = {
+  glass: '#07070b', console: '#111215',
   light: '#f2f3f8', dark: '#0e0f1e', aurora: '#08070f', bento: '#f4f3fb', editorial: '#fdfcfa', neon: '#08070c', outline: '#000000',
   darkroom: '#0c0c0e', paintchip: '#f2f2ef', prism: '#f7f5fc', specsheet: '#eeeeea',
 };
@@ -654,6 +656,8 @@ const LIGHT_THEMES = new Set(['light', 'bento', 'editorial', 'paintchip', 'prism
    on demand, once, the first time a theme is actually applied — every
    other theme runs on the Inter/JetBrains pair already in index.html. */
 const THEME_FONTS = {
+  glass: 'family=Figtree:wght@400;500;600;700;800',
+  console: 'family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600',
   darkroom: 'family=Schibsted+Grotesk:wght@400;500;700;800&family=IBM+Plex+Mono:wght@400;500;600',
   paintchip: 'family=Archivo:wdth,wght@62..125,400..800&family=DM+Mono:wght@400;500',
   prism: 'family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Geist+Mono:wght@400;500',
@@ -712,8 +716,13 @@ SYSTEM_THEME_QUERY.addEventListener('change', () => {
   if (currentThemeMode === 'system') applyTheme('system');
 });
 (function initTheme() {
-  const saved = localStorage.getItem('gradii_theme');
-  let preferred = (saved === 'system' || THEME_NAMES.includes(saved)) ? saved : 'system';
+  let saved = localStorage.getItem('gradii_theme');
+  /* Glass became the main look in v5: move everyone onto it once; after
+     that, whatever they pick sticks. */
+  try {
+    if (localStorage.getItem('gradii_glass_v5') !== '1') { localStorage.setItem('gradii_glass_v5', '1'); saved = 'glass'; }
+  } catch (e) { /* ignore */ }
+  let preferred = (saved === 'system' || THEME_NAMES.includes(saved)) ? saved : 'glass';
   const resolvedCheck = preferred === 'system' ? resolveSystemTheme() : preferred;
   if (!isThemeUnlocked(resolvedCheck)) preferred = 'dark';
   applyTheme(preferred);
@@ -10113,3 +10122,273 @@ applyVoice();
 
 
 init();
+
+/* ==========================================================================
+   Glass: live artwork backdrop, pointer sheen, Chromium refraction
+   --------------------------------------------------------------------------
+   The ambient canvas is tiny (48×36) and CSS-scaled + blurred, so painting
+   it is a handful of fills or one drawImage — cheap enough to follow a
+   live wallpaper at ~10 fps. Only runs while the Glass theme is on and
+   the page is visible.
+   ========================================================================== */
+const glassAmbient = document.getElementById('glassAmbient');
+const glassFx = { last: 0, raf: 0, refractOn: false, maps: new Map() };
+function isGlassTheme() { return document.documentElement.getAttribute('data-theme') === 'glass'; }
+function glassPaintAmbient() {
+  if (!glassAmbient) return;
+  const ctx = glassAmbient.getContext('2d');
+  const W = glassAmbient.width, H = glassAmbient.height;
+  const colors = (typeof getActiveStudioColors === 'function' ? getActiveStudioColors() : []).filter(Boolean);
+  let drewImage = false;
+  try {
+    if (activeTab === 'wallpaper') {
+      const c = document.getElementById('wallpaperCanvas');
+      if (c && c.width > 2) { ctx.drawImage(c, 0, 0, W, H); drewImage = true; }
+    } else if (activeTab === 'image') {
+      const img = document.getElementById('imagePreview');
+      if (img && img.complete && img.naturalWidth) { ctx.drawImage(img, 0, 0, W, H); drewImage = true; }
+    }
+  } catch (e) { drewImage = false; }
+  if (!drewImage) {
+    if (activeTab === 'mesh' && typeof meshState !== 'undefined') {
+      ctx.fillStyle = meshState.baseColor; ctx.fillRect(0, 0, W, H);
+      meshState.points.forEach(p => {
+        const r = Math.max(W, H) * (p.size || 50) / 100;
+        const g = ctx.createRadialGradient(W * p.x / 100, H * p.y / 100, 0, W * p.x / 100, H * p.y / 100, r);
+        g.addColorStop(0, p.color); g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = p.opacity ?? 1; ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+      });
+    } else if (activeTab === 'gradient' && typeof gradientState !== 'undefined') {
+      const a = (gradientState.angle - 90) * Math.PI / 180;
+      const cx = W / 2, cy = H / 2, L = Math.hypot(W, H) / 2;
+      const g = gradientState.type === 'linear'
+        ? ctx.createLinearGradient(cx - Math.cos(a) * L, cy - Math.sin(a) * L, cx + Math.cos(a) * L, cy + Math.sin(a) * L)
+        : ctx.createRadialGradient(W * gradientState.posX / 100, H * gradientState.posY / 100, 0, W * gradientState.posX / 100, H * gradientState.posY / 100, L);
+      [...gradientState.stops].sort((p, q) => p.pos - q.pos).forEach(s => g.addColorStop(Math.min(1, Math.max(0, s.pos / 100)), s.color));
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    } else if (colors.length) {
+      const g = ctx.createLinearGradient(0, 0, W, H);
+      colors.forEach((c, i) => g.addColorStop(colors.length > 1 ? i / (colors.length - 1) : 0, c));
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    }
+  }
+  const root = document.documentElement;
+  const hex = colors.filter(c => /^#[0-9a-f]{6}$/i.test(c));
+  if (hex.length) {
+    /* the most colourful two drive the caustic edge glow */
+    const sat = h => { const n = parseInt(h.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255; return Math.max(r, g, b) - Math.min(r, g, b); };
+    const by = [...hex].sort((p, q) => sat(q) - sat(p));
+    root.style.setProperty('--amb-1', by[0]);
+    root.style.setProperty('--amb-2', by[1] || by[0]);
+  }
+}
+function glassLoop(t) {
+  glassFx.raf = 0;
+  if (!isGlassTheme() || document.hidden) return;
+  const live = activeTab === 'wallpaper' && typeof wallpaperState !== 'undefined' && wallpaperState.live !== false;
+  if (t - glassFx.last > (live ? 100 : 400)) { glassFx.last = t; glassPaintAmbient(); }
+  glassFx.raf = requestAnimationFrame(glassLoop);
+}
+function glassStart() {
+  if (!glassFx.raf && isGlassTheme()) glassFx.raf = requestAnimationFrame(glassLoop);
+  if (isGlassTheme()) { glassPaintAmbient(); glassRefreshRefraction(); }
+}
+document.addEventListener('visibilitychange', glassStart);
+new MutationObserver(glassStart).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+/* Specular sheen follows the pointer across whichever pane it is over. */
+(function glassSheen() {
+  let pending = null, frame = 0;
+  document.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse' || !isGlassTheme()) return;
+    pending = e;
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      const pane = pending.target.closest && pending.target.closest('.control-card, .topbar, .dropdown-menu, .bottom-nav, .pro-modal, .guide-card, .palette-toolbar, .saved-section, .tool-tabs');
+      if (!pane) return;
+      const r = pane.getBoundingClientRect();
+      pane.style.setProperty('--mx', ((pending.clientX - r.left) / r.width * 100).toFixed(1) + '%');
+      pane.style.setProperty('--my', ((pending.clientY - r.top) / r.height * 100).toFixed(1) + '%');
+    });
+  }, { passive: true });
+})();
+
+/* Real refraction at the rim, Chromium only: Safari and Firefox accept
+   backdrop-filter:url() but draw nothing, so this is opt-in by engine,
+   never by @supports. One displacement map per element size. */
+const GLASS_CAN_REFRACT = !!(navigator.userAgentData && navigator.userAgentData.brands &&
+  navigator.userAgentData.brands.some(b => /Chromium/.test(b.brand))) && !prefersReducedMotionGlass();
+function prefersReducedMotionGlass() {
+  try { return matchMedia('(prefers-reduced-transparency: reduce)').matches; } catch (e) { return false; }
+}
+function glassDisplacementMap(w, h, r, bezel) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d'); const img = x.createImageData(w, h); const d = img.data;
+  const sdf = (px, py) => {
+    const qx = Math.abs(px - w / 2) - (w / 2 - r), qy = Math.abs(py - h / 2) - (h / 2 - r);
+    return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+  };
+  for (let py = 0; py < h; py++) {
+    for (let px = 0; px < w; px++) {
+      const inset = -sdf(px, py); let dx = 0, dy = 0;
+      if (inset > 0 && inset < bezel) {
+        const nx = sdf(px + 1, py) - sdf(px - 1, py), ny = sdf(px, py + 1) - sdf(px, py - 1);
+        const len = Math.hypot(nx, ny) || 1; const t = 1 - inset / bezel;
+        /* convex squircle profile: steepest right at the rim */
+        const s = t * t * (3 - 2 * t);
+        dx = -nx / len * s; dy = -ny / len * s;
+      }
+      const i = (py * w + px) * 4;
+      d[i] = 128 + dx * 127; d[i + 1] = 128 + dy * 127; d[i + 2] = 128; d[i + 3] = 255;
+    }
+  }
+  x.putImageData(img, 0, 0);
+  return c.toDataURL();
+}
+function glassFilterFor(el) {
+  const rect = el.getBoundingClientRect();
+  const w = Math.round(rect.width), h = Math.round(rect.height);
+  if (w < 8 || h < 8 || w * h > 900000) return null;
+  const r = Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, w / 2, h / 2);
+  const bezel = Math.min(28, Math.min(w, h) / 2.2);
+  const key = w + 'x' + h + 'r' + Math.round(r);
+  if (glassFx.maps.has(key)) return glassFx.maps.get(key);
+  let svg = document.getElementById('glassFilters');
+  if (!svg) {
+    svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.id = 'glassFilters'; svg.setAttribute('width', '0'); svg.setAttribute('height', '0');
+    svg.setAttribute('aria-hidden', 'true'); svg.style.position = 'absolute';
+    document.body.appendChild(svg);
+  }
+  const id = 'lg' + glassFx.maps.size;
+  const NS = 'http://www.w3.org/2000/svg';
+  const f = document.createElementNS(NS, 'filter');
+  f.setAttribute('id', id); f.setAttribute('x', '0'); f.setAttribute('y', '0');
+  f.setAttribute('width', w); f.setAttribute('height', h);
+  f.setAttribute('filterUnits', 'userSpaceOnUse'); f.setAttribute('color-interpolation-filters', 'sRGB');
+  const im = document.createElementNS(NS, 'feImage');
+  im.setAttribute('href', glassDisplacementMap(w, h, r, bezel)); im.setAttribute('x', '0'); im.setAttribute('y', '0');
+  im.setAttribute('width', w); im.setAttribute('height', h); im.setAttribute('preserveAspectRatio', 'none'); im.setAttribute('result', 'map');
+  const dm = document.createElementNS(NS, 'feDisplacementMap');
+  dm.setAttribute('in', 'SourceGraphic'); dm.setAttribute('in2', 'map');
+  dm.setAttribute('scale', String(Math.round(Math.min(70, bezel * 2.2))));
+  dm.setAttribute('xChannelSelector', 'R'); dm.setAttribute('yChannelSelector', 'G');
+  f.appendChild(im); f.appendChild(dm); svg.appendChild(f);
+  const v = `url(#${id})`;
+  glassFx.maps.set(key, v);
+  return v;
+}
+const GLASS_REFRACT_SEL = '.topbar, .bottom-nav, .tabs, .fullscreen-btn, .tool-tabs';
+let glassRefractTimer = 0;
+function glassRefreshRefraction() {
+  if (!GLASS_CAN_REFRACT) return;
+  clearTimeout(glassRefractTimer);
+  glassRefractTimer = setTimeout(() => {
+    const on = isGlassTheme();
+    document.querySelectorAll(GLASS_REFRACT_SEL).forEach(el => {
+      if (!on || !el.offsetParent && getComputedStyle(el).position !== 'fixed') { el.classList.remove('lg-refract'); return; }
+      const v = glassFilterFor(el);
+      if (v) { el.style.setProperty('--lg-filter', v); el.classList.add('lg-refract'); }
+    });
+  }, 160);
+}
+window.addEventListener('resize', glassRefreshRefraction, { passive: true });
+document.addEventListener('click', (e) => { if (e.target.closest('[data-tab], .tool-tab')) glassRefreshRefraction(); }, { passive: true });
+glassStart();
+
+/* ==========================================================================
+   Tool tabs: each studio's settings split into a few named tools
+   --------------------------------------------------------------------------
+   Built at startup from the existing cards (ids untouched), matched by the
+   card's own heading. Switching uses a .tool-off class, never `hidden`,
+   because several cards already toggle `hidden` themselves. The export
+   block moves into the "Save" tool so the stage column is just the art.
+   ========================================================================== */
+const TOOL_TABS = {
+  wallpaper: {
+    tools: [['style', 'Style'], ['colors', 'Colors'], ['adjust', 'Adjust'], ['effects', 'Effects'], ['motion', 'Motion'], ['save', 'Save']],
+    match: [[/^style/i, 'style'], [/^looks/i, 'style'], [/^adjust/i, 'adjust'], [/^phone screen/i, 'adjust'], [/^colors/i, 'colors'],
+      [/^layer a second/i, 'effects'], [/^touch/i, 'motion'], [/^more exports/i, 'save']],
+  },
+  gradient: {
+    tools: [['colors', 'Colors'], ['shape', 'Shape'], ['effects', 'Effects'], ['library', 'Library'], ['save', 'Save']],
+    match: [[/^smoother/i, 'colors'], [/^temperature/i, 'colors'], [/^color stops/i, 'colors'], [/^repeat/i, 'shape'], [/^type/i, 'shape'],
+      [/^angle/i, 'shape'], [/^shape/i, 'shape'], [/^center/i, 'shape'], [/^more options/i, 'library'], [/^saved/i, 'library'], [/^crossfade/i, 'library']],
+  },
+  mesh: {
+    tools: [['blobs', 'Blobs'], ['layout', 'Layout'], ['effects', 'Effects'], ['save', 'Save']],
+    match: [[/^base color/i, 'blobs'], [/^blobs/i, 'blobs'], [/^layout/i, 'layout'], [/^more options/i, 'layout']],
+  },
+};
+function toolCardHeading(card) {
+  const lab = card.querySelector('.control-label, summary');
+  return lab ? lab.textContent.replace(/\s+/g, ' ').trim() : '';
+}
+function setTool(studio, tool, opts) {
+  const panel = document.getElementById('panel-' + studio);
+  if (!panel) return;
+  const col = panel.querySelector('.controls-col');
+  col.querySelectorAll(':scope > [data-tool]').forEach(c => c.classList.toggle('tool-off', c.dataset.tool !== tool));
+  col.querySelectorAll('.tool-tab').forEach(b => {
+    const on = b.dataset.toolName === tool;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+    b.tabIndex = on ? 0 : -1;
+  });
+  col.dataset.activeTool = tool;
+  try { localStorage.setItem('gradii_tool_' + studio, tool); } catch (e) { /* ignore */ }
+  if (!(opts && opts.quiet)) {
+    if (typeof glassRefreshRefraction === 'function') glassRefreshRefraction();
+    /* the wallpaper canvas and effect thumbs re-measure on visibility */
+    window.dispatchEvent(new Event('resize'));
+  }
+}
+/* Anything that needs a control on another tool (a command, a deep link)
+   can call revealTool(el) first. */
+function revealTool(el) {
+  const card = el && el.closest('.controls-col > [data-tool]');
+  if (!card || !card.classList.contains('tool-off')) return;
+  const studio = card.closest('.panel').id.replace('panel-', '');
+  setTool(studio, card.dataset.tool);
+}
+(function buildToolTabs() {
+  Object.entries(TOOL_TABS).forEach(([studio, def]) => {
+    const panel = document.getElementById('panel-' + studio);
+    const col = panel && panel.querySelector('.controls-col');
+    if (!col) return;
+    const exp = panel.querySelector('.preview-col .export-block');
+    if (exp) { exp.dataset.tool = 'save'; exp.classList.add('tool-card'); col.appendChild(exp); }
+    [...col.children].forEach(card => {
+      if (card.dataset.tool) return;
+      if (card.classList.contains('fx-card')) { card.dataset.tool = 'effects'; return; }
+      const h = toolCardHeading(card);
+      const hit = def.match.find(([re]) => re.test(h));
+      card.dataset.tool = hit ? hit[1] : def.tools[0][0];
+    });
+    const bar = document.createElement('div');
+    bar.className = 'tool-tabs';
+    bar.setAttribute('role', 'tablist');
+    bar.setAttribute('aria-label', 'Tools');
+    def.tools.forEach(([id, label]) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'tool-tab'; b.dataset.toolName = id;
+      b.setAttribute('role', 'tab'); b.textContent = label;
+      b.addEventListener('click', () => setTool(studio, id));
+      bar.appendChild(b);
+    });
+    bar.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      const tabs = [...bar.querySelectorAll('.tool-tab')];
+      const i = tabs.indexOf(document.activeElement);
+      if (i < 0) return;
+      e.preventDefault(); e.stopPropagation();
+      const n = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+      n.focus(); n.click();
+    });
+    col.prepend(bar);
+    let saved = null;
+    try { saved = localStorage.getItem('gradii_tool_' + studio); } catch (e) { /* ignore */ }
+    setTool(studio, def.tools.some(([id]) => id === saved) ? saved : def.tools[0][0], { quiet: true });
+  });
+})();
