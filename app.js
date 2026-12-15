@@ -8360,6 +8360,134 @@ document.getElementById('codeOverlay').addEventListener('click', (e) => { if (e.
    cta.gallery (what makes a call to action convert) and screensdesign.com
    (short captions above a device frame).
    ========================================================================== */
+/* ==========================================================================
+   Device frames, shared by the mockup ("Show on a device") and Design.
+   Each frame fits a box with its own aspect, draws the body with a soft
+   shadow, then hands the screen rect to paint() inside a clip.
+   ========================================================================== */
+const DEVICE_KINDS = {
+  iphone: { label: 'iPhone', ar: 0.49, tall: true },
+  android: { label: 'Android phone', ar: 0.46, tall: true },
+  ipad: { label: 'iPad', ar: 0.75, tall: true },
+  laptop: { label: 'Laptop', ar: 1.55 },
+  monitor: { label: 'Desktop monitor', ar: 1.28 },
+  browser: { label: 'Browser window', ar: 1.45 },
+  watch: { label: 'Watch', ar: 0.6, tall: true },
+};
+function deviceFit(kind, cx, cy, maxW, maxH) {
+  const ar = (DEVICE_KINDS[kind] || DEVICE_KINDS.iphone).ar;
+  let w = maxW, h = w / ar;
+  if (h > maxH) { h = maxH; w = h * ar; }
+  return { x: cx - w / 2, y: cy - h / 2, w, h };
+}
+/* Screen rect (and corner radius) of a device fitted to box b. */
+function deviceScreen(kind, b) {
+  const w = b.w;
+  switch (kind) {
+    case 'android': { const z = w * 0.028; return { x: b.x + z, y: b.y + z, w: w - z * 2, h: b.h - z * 2, r: w * 0.09 - z }; }
+    case 'ipad': { const z = w * 0.05; return { x: b.x + z, y: b.y + z, w: w - z * 2, h: b.h - z * 2, r: w * 0.03 }; }
+    case 'laptop': { const lw = w * 0.86, lh = b.h * 0.9, lx = b.x + (w - lw) / 2, z = lw * 0.028; return { x: lx + z, y: b.y + z, w: lw - z * 2, h: lh - z * 2.4, r: lw * 0.006 }; }
+    case 'monitor': { const dh = b.h * 0.74, z = w * 0.022; return { x: b.x + z, y: b.y + z, w: w - z * 2, h: dh - z * 2 - w * 0.05, r: w * 0.004 }; }
+    case 'browser': { const bar = w * 0.05; return { x: b.x, y: b.y + bar, w, h: b.h - bar, r: w * 0.016 }; }
+    case 'watch': { const ch = b.h * 0.62, cy = b.y + (b.h - ch) / 2, z = w * 0.075; return { x: b.x + z, y: cy + z, w: w - z * 2, h: ch - z * 2, r: w * 0.22 }; }
+    default: { const z = w * 0.035; return { x: b.x + z, y: b.y + z, w: w - z * 2, h: b.h - z * 2, r: w * 0.16 - z }; }
+  }
+}
+function deviceDraw(ctx, kind, b, paint, opts) {
+  const o = opts || {};
+  const w = b.w;
+  const S = deviceScreen(kind, b);
+  const rr = (x, y, ww, hh, r) => composeRoundRect(ctx, x, y, ww, hh, r);
+  const shadow = () => {
+    ctx.shadowColor = o.shadow || 'rgba(15, 12, 30, 0.34)';
+    ctx.shadowBlur = w * 0.08;
+    ctx.shadowOffsetY = w * 0.035;
+  };
+  const dark = '#101013';
+  ctx.save();
+  /* body */
+  if (kind === 'laptop') {
+    const lw = w * 0.86, lh = b.h * 0.9, lx = b.x + (w - lw) / 2;
+    ctx.save(); shadow(); ctx.fillStyle = dark; rr(lx, b.y, lw, lh, lw * 0.025); ctx.fill(); ctx.restore();
+    const baseY = b.y + lh;
+    const g = ctx.createLinearGradient(0, baseY, 0, b.y + b.h);
+    g.addColorStop(0, '#d9d9de'); g.addColorStop(1, '#9d9da6');
+    ctx.save(); shadow(); ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(lx - w * 0.01, baseY); ctx.lineTo(lx + lw + w * 0.01, baseY);
+    ctx.lineTo(b.x + w, b.y + b.h - b.h * 0.025); ctx.quadraticCurveTo(b.x + w, b.y + b.h, b.x + w - w * 0.02, b.y + b.h);
+    ctx.lineTo(b.x + w * 0.02, b.y + b.h); ctx.quadraticCurveTo(b.x, b.y + b.h, b.x, b.y + b.h - b.h * 0.025);
+    ctx.closePath(); ctx.fill(); ctx.restore();
+    ctx.fillStyle = 'rgba(0,0,0,0.18)';
+    rr(b.x + w / 2 - w * 0.08, baseY, w * 0.16, b.h * 0.025, b.h * 0.012); ctx.fill();
+  } else if (kind === 'monitor') {
+    const dh = b.h * 0.74;
+    const nw = w * 0.16, ny = b.y + dh;
+    const ng = ctx.createLinearGradient(0, ny, 0, b.y + b.h);
+    ng.addColorStop(0, '#a9a9b2'); ng.addColorStop(1, '#d4d4da');
+    ctx.fillStyle = ng;
+    ctx.beginPath(); ctx.moveTo(b.x + w / 2 - nw / 2, ny); ctx.lineTo(b.x + w / 2 + nw / 2, ny);
+    ctx.lineTo(b.x + w / 2 + nw * 0.62, b.y + b.h * 0.96); ctx.lineTo(b.x + w / 2 - nw * 0.62, b.y + b.h * 0.96); ctx.closePath(); ctx.fill();
+    ctx.save(); shadow(); ctx.fillStyle = '#c8c8cf'; rr(b.x + w / 2 - w * 0.17, b.y + b.h * 0.955, w * 0.34, b.h * 0.045, b.h * 0.015); ctx.fill(); ctx.restore();
+    ctx.save(); shadow(); ctx.fillStyle = '#e4e4e9'; rr(b.x, b.y, w, dh, w * 0.02); ctx.fill(); ctx.restore();
+    ctx.fillStyle = dark; rr(b.x + w * 0.012, b.y + w * 0.012, w - w * 0.024, dh - w * 0.012 - w * 0.05, w * 0.012); ctx.fill();
+  } else if (kind === 'browser') {
+    const bar = w * 0.05, R = w * 0.016;
+    ctx.save(); shadow(); ctx.fillStyle = o.darkChrome ? '#202024' : '#f3f3f6'; rr(b.x, b.y, w, b.h, R); ctx.fill(); ctx.restore();
+    ['#ff5f57', '#febc2e', '#28c840'].forEach((c, i) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(b.x + bar * 0.6 + i * bar * 0.42, b.y + bar / 2, bar * 0.13, 0, Math.PI * 2); ctx.fill(); });
+    ctx.fillStyle = o.darkChrome ? '#34343a' : '#e2e2e8';
+    rr(b.x + w * 0.3, b.y + bar * 0.22, w * 0.4, bar * 0.56, bar * 0.28); ctx.fill();
+    ctx.fillStyle = o.darkChrome ? 'rgba(255,255,255,0.55)' : 'rgba(0,0,0,0.45)';
+    ctx.font = `500 ${Math.round(bar * 0.3)}px system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(o.url || 'yourbrand.com', b.x + w / 2, b.y + bar / 2 + bar * 0.02);
+  } else if (kind === 'watch') {
+    const ch = b.h * 0.62, cy = b.y + (b.h - ch) / 2, sw = w * 0.72;
+    ctx.fillStyle = o.band || '#2a2a30';
+    rr(b.x + (w - sw) / 2, b.y, sw, b.h, sw * 0.18); ctx.fill();
+    ctx.save(); shadow(); ctx.fillStyle = '#1b1b1f'; rr(b.x, cy, w, ch, w * 0.28); ctx.fill(); ctx.restore();
+    ctx.fillStyle = '#3a3a42'; rr(b.x + w * 0.985, cy + ch * 0.26, w * 0.05, ch * 0.16, w * 0.02); ctx.fill();
+    ctx.fillStyle = '#050506'; rr(S.x - w * 0.02, S.y - w * 0.02, S.w + w * 0.04, S.h + w * 0.04, S.r + w * 0.02); ctx.fill();
+  } else {
+    const R = kind === 'android' ? w * 0.09 : kind === 'ipad' ? w * 0.06 : w * 0.16;
+    ctx.save(); shadow(); ctx.fillStyle = dark; rr(b.x, b.y, w, b.h, R); ctx.fill(); ctx.restore();
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = Math.max(1, w * 0.006);
+    rr(b.x + w * 0.004, b.y + w * 0.004, w - w * 0.008, b.h - w * 0.008, R); ctx.stroke();
+  }
+  /* screen */
+  ctx.save();
+  if (kind === 'browser') {
+    ctx.beginPath();
+    ctx.moveTo(S.x, S.y); ctx.lineTo(S.x + S.w, S.y);
+    ctx.lineTo(S.x + S.w, S.y + S.h - S.r); ctx.arcTo(S.x + S.w, S.y + S.h, S.x + S.w - S.r, S.y + S.h, S.r);
+    ctx.lineTo(S.x + S.r, S.y + S.h); ctx.arcTo(S.x, S.y + S.h, S.x, S.y + S.h - S.r, S.r);
+    ctx.closePath();
+  } else rr(S.x, S.y, S.w, S.h, Math.max(0, S.r));
+  ctx.clip();
+  ctx.fillStyle = '#000'; ctx.fillRect(S.x, S.y, S.w, S.h);
+  paint(ctx, S.x, S.y, S.w, S.h);
+  const sheen = ctx.createLinearGradient(S.x, S.y, S.x + S.w * 0.7, S.y + S.h * 0.7);
+  sheen.addColorStop(0, 'rgba(255,255,255,0.10)'); sheen.addColorStop(0.5, 'rgba(255,255,255,0)');
+  ctx.fillStyle = sheen; ctx.fillRect(S.x, S.y, S.w, S.h);
+  ctx.restore();
+  /* cameras */
+  ctx.fillStyle = '#050506';
+  if (kind === 'iphone') { const pw = S.w * 0.3, ph = S.w * 0.085; rr(b.x + (w - pw) / 2, S.y + S.w * 0.035, pw, ph, ph / 2); ctx.fill(); }
+  else if (kind === 'android') { ctx.beginPath(); ctx.arc(b.x + w / 2, S.y + S.w * 0.05, S.w * 0.026, 0, Math.PI * 2); ctx.fill(); }
+  else if (kind === 'ipad' || kind === 'laptop') { ctx.fillStyle = '#26262c'; ctx.beginPath(); ctx.arc(b.x + w / 2, kind === 'ipad' ? b.y + (S.y - b.y) / 2 : b.y + (S.y - b.y) / 2, w * 0.006, 0, Math.PI * 2); ctx.fill(); }
+  ctx.restore();
+  return S;
+}
+/* Paints an image (or a canvas) to cover a rect, anchored at the top. */
+function deviceCover(ctx, img, x, y, w, h, topAnchor) {
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  if (!iw || !ih) return;
+  const s = Math.max(w / iw, h / ih);
+  const dw = iw * s, dh = ih * s;
+  ctx.drawImage(img, x + (w - dw) / 2, topAnchor ? y : y + (h - dh) / 2, dw, dh);
+}
+
 const COMPOSE_TEMPLATES = {
   hero: { w: 1440, h: 900, head: 78 },
   mhero: { w: 1170, h: 2532, head: 118 },
@@ -8404,22 +8532,32 @@ const COMPOSE_RISK = /free|no card|cancel anytime|\bonce\b|no subscription|refun
 
 const composeState = {
   template: 'hero', source: 'wallpaper', layout: 'center', font: 'sans', btnStyle: 'pill', scrim: 35, goal: 'signup',
-  ...COMPOSE_COPY.signup[0], suggest: { signup: 0 }, appCopy: { ...COMPOSE_COPY.appstore[0] }, shot: null,
+  ...COMPOSE_COPY.signup[0], suggest: { signup: 0 }, shot: null,
+  device: 'iphone', cta: 'button', ctaAuto: true, appPose: 'bleed',
+  price: '₹39', priceNote: 'one time', features: 'Every style and effect\nLive wallpapers and 4K exports\nFree updates, forever',
+  appSet: COMPOSE_COPY.appstore.map(c => ({ ...c })), appIndex: 0,
 };
+composeState.appCopy = composeState.appSet[0];
 try {
   const saved = JSON.parse(localStorage.getItem('gradii_compose') || 'null');
   if (saved && typeof saved === 'object') {
-    ['template', 'source', 'layout', 'font', 'btnStyle', 'goal', 'eyebrow', 'headline', 'sub', 'button', 'link'].forEach(k => {
+    ['template', 'source', 'layout', 'font', 'btnStyle', 'goal', 'eyebrow', 'headline', 'sub', 'button', 'link', 'device', 'cta', 'appPose', 'price', 'priceNote', 'features'].forEach(k => {
       if (typeof saved[k] === 'string') composeState[k] = saved[k];
     });
     if (typeof saved.scrim === 'number') composeState.scrim = clamp(saved.scrim, 0, 80);
-    if (saved.appCopy && typeof saved.appCopy.headline === 'string') composeState.appCopy = { eyebrow: '', headline: saved.appCopy.headline, sub: String(saved.appCopy.sub || '') };
+    if (typeof saved.ctaAuto === 'boolean') composeState.ctaAuto = saved.ctaAuto;
+    if (Array.isArray(saved.appSet) && saved.appSet.length === 4) composeState.appSet = saved.appSet.map(c => ({ eyebrow: '', headline: String((c && c.headline) || ''), sub: String((c && c.sub) || '') }));
+    else if (saved.appCopy && typeof saved.appCopy.headline === 'string') composeState.appSet[0] = { eyebrow: '', headline: saved.appCopy.headline, sub: String(saved.appCopy.sub || '') };
+    composeState.appCopy = composeState.appSet[0];
   }
 } catch (e) { /* defaults */ }
 if (!COMPOSE_TEMPLATES[composeState.template]) composeState.template = 'hero';
+if (!['center', 'left', 'split', 'device', 'bigtype'].includes(composeState.layout)) composeState.layout = 'center';
+if (!['button', 'email', 'badges', 'pricing', 'popup'].includes(composeState.cta)) composeState.cta = 'button';
+if (!DEVICE_KINDS[composeState.device]) composeState.device = 'iphone';
 function composeSave() {
   try {
-    const { shot, suggest, ...rest } = composeState;
+    const { shot, suggest, appCopy, appIndex, ...rest } = composeState;
     localStorage.setItem('gradii_compose', JSON.stringify(rest));
   } catch (e) { /* private mode */ }
 }
@@ -8503,6 +8641,60 @@ function composeButtonColors(bgHex, palette, textColor) {
 }
 
 let composeLast = { labelContrast: 21 };
+/* What sits under the call to action, for sizing the text block. */
+function composeCtaHeight(kind, H, btnH, subSize, hasBtn, hasLink) {
+  if (kind === 'email') return btnH * 1.12;
+  if (kind === 'badges') return btnH * 1.2;
+  if (kind === 'pricing') {
+    const n = composeFeatureList().length;
+    return H * 0.5 + H * 1.05 + (n ? H * 0.3 + n * subSize * 1.65 : 0) + H * 0.4 + btnH + H * 0.5;
+  }
+  return hasBtn || hasLink ? btnH : 0;
+}
+function composeFeatureList() {
+  return String(composeState.features || '').split(/\n/).map(s => s.trim()).filter(Boolean).slice(0, 5);
+}
+/* The screen inside a device in Design: the user's screenshot, or the
+   current wallpaper with a little phone status bar / website skeleton. */
+function composeScreenPaint(k, kind, shift) {
+  return (c, x, y, w, h) => {
+    const shot = composeState.shot;
+    if (shot) { deviceCover(c, shot, x, y, w, h, true); return; }
+    const bw = Math.max(2, Math.round(w * k)), bh = Math.max(2, Math.round(h * k));
+    const buf = wpBuf('compose:screen' + (shift || 0), bw, bh);
+    const bc = buf.getContext('2d');
+    bc.clearRect(0, 0, bw, bh);
+    wpRenderScene(bc, bw, bh, (wallpaperFrozenT || 3) + 1.7 + (shift || 0) * 2.1, wallpaperState, { bufKey: 'composeScreen' + (shift || 0) });
+    c.drawImage(buf, 0, 0, bw, bh, x, y, w, h);
+    const tall = !!(DEVICE_KINDS[kind] || {}).tall;
+    c.save();
+    if (tall && kind !== 'watch') {
+      c.fillStyle = '#ffffff'; c.globalAlpha = 0.92;
+      c.font = composeFont('sans', '600', w * 0.045);
+      c.textBaseline = 'middle'; c.textAlign = 'left';
+      c.fillText('9:41', x + w * 0.1, y + w * 0.08);
+    } else if (kind === 'watch') {
+      c.fillStyle = '#ffffff'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.font = composeFont('sans', '600', w * 0.3);
+      c.fillText('10:09', x + w / 2, y + h / 2);
+    } else {
+      /* website skeleton: nav, headline bars, a button */
+      const u = w / 100;
+      c.fillStyle = 'rgba(255,255,255,0.9)';
+      composeRoundRect(c, x + u * 5, y + u * 3.2, u * 9, u * 2.2, u); c.fill();
+      c.globalAlpha = 0.6;
+      [0, 1, 2].forEach(i => { composeRoundRect(c, x + u * (62 + i * 11), y + u * 3.6, u * 7, u * 1.4, u * 0.7); c.fill(); });
+      c.globalAlpha = 0.95;
+      composeRoundRect(c, x + u * 5, y + h * 0.36, u * 48, u * 4.6, u * 1.2); c.fill();
+      composeRoundRect(c, x + u * 5, y + h * 0.36 + u * 6.6, u * 34, u * 4.6, u * 1.2); c.fill();
+      c.globalAlpha = 0.55;
+      composeRoundRect(c, x + u * 5, y + h * 0.36 + u * 14, u * 40, u * 1.6, u * 0.8); c.fill();
+      c.globalAlpha = 1;
+      composeRoundRect(c, x + u * 5, y + h * 0.36 + u * 19, u * 16, u * 5, u * 2.5); c.fill();
+    }
+    c.restore();
+  };
+}
 function composeRender(ctx, cw, ch) {
   const st = composeState;
   const T = COMPOSE_TEMPLATES[st.template];
@@ -8512,44 +8704,77 @@ function composeRender(ctx, cw, ch) {
   const k = cw / T.w;
   const wide = T.w > T.h * 1.2;
   const pad = T.w * (wide ? 0.075 : 0.085);
-  const layout = isApp ? 'center' : st.layout;
-  const left = layout === 'left';
-  const H = T.head;
-  const maxW = left && wide ? T.w * 0.52 : T.w - pad * 2;
+  const cta = isApp ? 'none' : (st.cta || 'button');
+  const popup = cta === 'popup';
+  let layout = isApp || popup ? 'center' : st.layout;
+  if (layout === 'split' && !wide) layout = 'device';
+  const left = layout === 'left' || layout === 'split' || layout === 'bigtype';
+  let H = T.head * (layout === 'bigtype' ? 1.65 : 1) * (popup ? 0.78 : 1) * (layout === 'device' && wide ? 0.78 : 1);
+  const cardPad = T.head * 0.75;
+  let maxW = layout === 'split' ? T.w * 0.44 : left && wide ? T.w * (layout === 'bigtype' ? 0.78 : 0.52) : T.w - pad * 2;
+  if (popup) maxW = Math.min(T.w - pad * 2, T.head * 10) - cardPad * 2;
+  const dev = DEVICE_KINDS[st.device] ? st.device : 'iphone';
 
   ctx.save();
   ctx.scale(k, k);
-  /* measure the text block first */
+  /* measure the text block first; a single word never runs past the edge */
   const fam = st.font;
   ctx.font = composeFont(fam, null, H);
+  const longest = Math.max(0, ...String(copy.headline || '').split(/\s+/).map(wd => ctx.measureText(wd).width));
+  if (longest > maxW) { H *= maxW / longest * 0.98; ctx.font = composeFont(fam, null, H); }
   const headLines = composeWrap(ctx, copy.headline, maxW);
-  const subSize = H * (isApp ? 0.42 : 0.36);
+  const subSize = (layout === 'bigtype' ? T.head : H) * (isApp ? 0.42 : 0.36);
   ctx.font = composeFont('sans', '400', subSize);
-  const subLines = composeWrap(ctx, copy.sub, Math.min(maxW, H * 13));
-  const eyeSize = Math.max(H * 0.22, 16);
-  const btnSize = H * 0.3;
+  const subLines = composeWrap(ctx, copy.sub, Math.min(maxW, subSize * 36));
+  const eyeSize = Math.max(T.head * 0.22, 16);
+  const btnSize = T.head * 0.3 * (popup ? 0.9 : 1);
   const hasBtn = !isApp && !!String(copy.button || '').trim();
-  const hasLink = !isApp && !!String(copy.link || '').trim();
-  const gapA = H * 0.28, gapB = H * 0.32, gapC = H * 0.62;
+  const hasLink = !isApp && !!String(copy.link || '').trim() && (cta === 'button' || cta === 'popup');
+  const gapA = H * 0.28, gapB = H * 0.32, gapC = T.head * 0.62;
   const btnH = btnSize * 2.6;
-  const blockH = (copy.eyebrow ? eyeSize * 1.4 + gapA : 0) + headLines.length * H * 1.06
+  const ctaH = composeCtaHeight(cta, T.head, btnH, subSize, hasBtn, hasLink);
+  const blockH = (copy.eyebrow ? eyeSize * 1.9 + gapA * 0.8 : 0) + headLines.length * H * 1.06
     + (subLines.length ? gapB + subLines.length * subSize * 1.4 : 0)
-    + (hasBtn || hasLink ? gapC + btnH : 0);
-  const top = isApp ? T.h * 0.075 : (T.h - blockH) / 2;
+    + (ctaH ? gapC + ctaH : 0);
+  let top;
+  if (isApp) top = T.h * 0.075;
+  else if (layout === 'bigtype') top = T.h - blockH - pad * 0.9;
+  else if (layout === 'device') top = wide ? T.h * 0.09 : T.h * 0.07;
+  else top = (T.h - blockH) / 2;
   const x = left ? pad : T.w / 2;
+  const blockX = left ? pad : (T.w - maxW) / 2;
+
+  /* pop-up: dim the page and draw the card the text sits in */
+  if (popup) {
+    ctx.fillStyle = 'rgba(8,8,14,0.42)';
+    ctx.fillRect(0, 0, T.w, T.h);
+    const cwid = maxW + cardPad * 2, chgt = blockH + cardPad * 2;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = T.head * 0.9; ctx.shadowOffsetY = T.head * 0.25;
+    ctx.fillStyle = '#ffffff';
+    composeRoundRect(ctx, blockX - cardPad, top - cardPad, cwid, chgt, T.head * 0.45); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+    ctx.lineWidth = Math.max(2, T.head * 0.035);
+    const cx2 = blockX - cardPad + cwid - cardPad * 0.55, cy2 = top - cardPad + cardPad * 0.55, s2 = T.head * 0.13;
+    ctx.beginPath(); ctx.moveTo(cx2 - s2, cy2 - s2); ctx.lineTo(cx2 + s2, cy2 + s2); ctx.moveTo(cx2 + s2, cy2 - s2); ctx.lineTo(cx2 - s2, cy2 + s2); ctx.stroke();
+  }
 
   /* text color from what's behind the text block */
-  const bg = composeSample(ctx, (left ? pad : (T.w - maxW) / 2) * k, top * k, maxW * k, blockH * k);
+  const bg = composeSample(ctx, blockX * k, top * k, maxW * k, blockH * k);
   const lightBg = relLuminance(...Object.values(hexToRgb(bg))) > 0.36;
   const textColor = lightBg ? '#111111' : '#ffffff';
   /* shade behind text: darkens (or lightens) toward the text block */
-  const sa = st.scrim / 100;
+  const sa = popup ? 0 : st.scrim / 100;
   if (sa > 0) {
     const shade = lightBg ? '255,255,255' : '0,0,0';
     let g;
-    if (isApp) {
-      g = ctx.createLinearGradient(0, 0, 0, T.h * 0.45);
+    if (isApp || layout === 'device') {
+      g = ctx.createLinearGradient(0, 0, 0, Math.max(T.h * 0.45, top + blockH + T.head));
       g.addColorStop(0, `rgba(${shade},${sa})`); g.addColorStop(1, `rgba(${shade},0)`);
+    } else if (layout === 'bigtype') {
+      g = ctx.createLinearGradient(0, T.h, 0, Math.max(0, top - T.head * 2));
+      g.addColorStop(0, `rgba(${shade},${sa * 1.1})`); g.addColorStop(1, `rgba(${shade},0)`);
     } else if (left && wide) {
       g = ctx.createLinearGradient(0, 0, T.w * 0.8, 0);
       g.addColorStop(0, `rgba(${shade},${sa * 1.1})`); g.addColorStop(1, `rgba(${shade},0)`);
@@ -8560,13 +8785,28 @@ function composeRender(ctx, cw, ch) {
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, T.w, T.h);
   }
-  const bgAfter = composeSample(ctx, (left ? pad : (T.w - maxW) / 2) * k, top * k, maxW * k, blockH * k);
+  const bgAfter = composeSample(ctx, blockX * k, top * k, maxW * k, blockH * k);
+
+  /* a device beside or below the words */
+  if (layout === 'split') {
+    const tallD = !!DEVICE_KINDS[dev].tall;
+    const b = deviceFit(dev, T.w * 0.75, T.h * 0.52, T.w * (tallD ? 0.3 : 0.42), T.h * 0.8);
+    deviceDraw(ctx, dev, b, composeScreenPaint(k, dev, 0), { darkChrome: !lightBg });
+  } else if (layout === 'device') {
+    const yTop = top + blockH + T.head * 0.8;
+    const room = T.h - yTop;
+    const tallD = !!DEVICE_KINDS[dev].tall;
+    const mw = wide ? T.w * (tallD ? 0.22 : 0.62) : T.w * (tallD ? 0.66 : 0.86);
+    const b = deviceFit(dev, T.w / 2, 0, mw, Math.max(room * 1.3, T.head * 4));
+    b.y = yTop;
+    deviceDraw(ctx, dev, b, composeScreenPaint(k, dev, 0), { darkChrome: !lightBg });
+  }
 
   ctx.fillStyle = textColor;
   ctx.textAlign = left ? 'left' : 'center';
   ctx.textBaseline = 'top';
   ctx.shadowColor = lightBg ? 'rgba(255,255,255,0.25)' : 'rgba(0,0,0,0.3)';
-  ctx.shadowBlur = H * 0.25;
+  ctx.shadowBlur = popup ? 0 : H * 0.25;
   let y = top;
   if (copy.eyebrow) {
     ctx.font = composeFont('sans', '700', eyeSize);
@@ -8585,7 +8825,9 @@ function composeRender(ctx, cw, ch) {
     y += eyeSize * 1.9 + gapA * 0.8;
   }
   ctx.font = composeFont(fam, null, H);
+  if (layout === 'bigtype' && 'letterSpacing' in ctx) ctx.letterSpacing = `${(-H * 0.02).toFixed(1)}px`;
   headLines.forEach(l => { ctx.fillText(l, x, y); y += H * 1.06; });
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
   if (subLines.length) {
     y += gapB;
     ctx.font = composeFont('sans', '400', subSize);
@@ -8595,107 +8837,205 @@ function composeRender(ctx, cw, ch) {
   }
   ctx.shadowBlur = 0;
   composeLast = { labelContrast: 21, bg: bgAfter };
-  if (hasBtn || hasLink) {
+  const palette = composeColors(st.source);
+  if (ctaH) {
     y += gapC;
-    ctx.font = composeFont('sans', '700', btnSize);
-    const bw = hasBtn ? ctx.measureText(copy.button).width + btnSize * 2.4 : 0;
-    ctx.font = composeFont('sans', '600', btnSize);
-    const lw = hasLink ? ctx.measureText(copy.link).width : 0;
-    const gap = hasBtn && hasLink ? btnSize * 1.6 : 0;
-    let bx = left ? x : x - (bw + gap + lw) / 2;
-    if (hasBtn) {
-      const style = st.btnStyle;
-      const r = style === 'pill' ? btnH / 2 : style === 'solid' ? btnH * 0.22 : btnH * 0.3;
-      let labelColor;
-      if (style === 'glass') {
-        ctx.fillStyle = lightBg ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.16)';
-        composeRoundRect(ctx, bx, y, bw, btnH, r); ctx.fill();
-        ctx.strokeStyle = lightBg ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.45)';
-        ctx.lineWidth = Math.max(1.5, btnSize * 0.06); ctx.stroke();
-        labelColor = textColor;
-        composeLast.labelContrast = contrastRatio(textColor, bgAfter);
-      } else if (style === 'outline') {
-        ctx.strokeStyle = textColor;
-        ctx.lineWidth = Math.max(2, btnSize * 0.09);
-        composeRoundRect(ctx, bx, y, bw, btnH, r); ctx.stroke();
-        labelColor = textColor;
-        composeLast.labelContrast = contrastRatio(textColor, bgAfter);
-      } else {
-        const c = composeButtonColors(bgAfter, composeColors(st.source), textColor);
-        ctx.save();
-        ctx.shadowColor = 'rgba(0,0,0,0.28)';
-        ctx.shadowBlur = btnH * 0.4; ctx.shadowOffsetY = btnH * 0.12;
-        ctx.fillStyle = c.fill;
-        composeRoundRect(ctx, bx, y, bw, btnH, r); ctx.fill();
-        ctx.restore();
-        labelColor = c.label;
-        composeLast.labelContrast = contrastRatio(c.fill, c.label);
-      }
-      ctx.fillStyle = labelColor;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
+    if (cta === 'email' || cta === 'badges' || cta === 'pricing') {
+      composeCtaDraw(ctx, cta, { x, y, left, maxW, btnSize, btnH, head: T.head, subSize, textColor, lightBg, bgAfter, palette, copy });
+    } else {
       ctx.font = composeFont('sans', '700', btnSize);
-      ctx.fillText(copy.button, bx + bw / 2, y + btnH / 2 + btnSize * 0.04);
-      bx += bw + gap;
-    }
-    if (hasLink) {
-      ctx.fillStyle = textColor;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
+      const bw = hasBtn ? ctx.measureText(copy.button).width + btnSize * 2.4 : 0;
       ctx.font = composeFont('sans', '600', btnSize);
-      ctx.fillText(copy.link, bx, y + btnH / 2 + btnSize * 0.04);
+      const lw = hasLink ? ctx.measureText(copy.link).width : 0;
+      const gap = hasBtn && hasLink ? btnSize * 1.6 : 0;
+      let bx = left ? x : x - (bw + gap + lw) / 2;
+      if (hasBtn) {
+        composeButton(ctx, bx, y, bw, btnH, btnSize, copy.button, { textColor, lightBg, bgAfter, palette });
+        bx += bw + gap;
+      }
+      if (hasLink) {
+        ctx.fillStyle = textColor;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.font = composeFont('sans', '600', btnSize);
+        ctx.fillText(copy.link, bx, y + btnH / 2 + btnSize * 0.04);
+      }
     }
   }
   ctx.restore();
 
   if (isApp) composePhone(ctx, k, T);
 }
-/* App Store shot: a phone below the caption, showing the user's screenshot
-   (or the current wallpaper), bleeding off the bottom edge as the store's
-   best listings do. */
+/* One button in the chosen style; records its label contrast. */
+function composeButton(ctx, bx, y, bw, btnH, btnSize, label, o) {
+  const style = composeState.btnStyle;
+  const r = style === 'pill' ? btnH / 2 : style === 'solid' ? btnH * 0.22 : btnH * 0.3;
+  let labelColor;
+  if (style === 'glass') {
+    ctx.fillStyle = o.lightBg ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.16)';
+    composeRoundRect(ctx, bx, y, bw, btnH, r); ctx.fill();
+    ctx.strokeStyle = o.lightBg ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = Math.max(1.5, btnSize * 0.06); ctx.stroke();
+    labelColor = o.textColor;
+    composeLast.labelContrast = contrastRatio(o.textColor, o.bgAfter);
+  } else if (style === 'outline') {
+    ctx.strokeStyle = o.textColor;
+    ctx.lineWidth = Math.max(2, btnSize * 0.09);
+    composeRoundRect(ctx, bx, y, bw, btnH, r); ctx.stroke();
+    labelColor = o.textColor;
+    composeLast.labelContrast = contrastRatio(o.textColor, o.bgAfter);
+  } else {
+    const c = composeButtonColors(o.bgAfter, o.palette, o.textColor);
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.28)';
+    ctx.shadowBlur = btnH * 0.4; ctx.shadowOffsetY = btnH * 0.12;
+    ctx.fillStyle = c.fill;
+    composeRoundRect(ctx, bx, y, bw, btnH, r); ctx.fill();
+    ctx.restore();
+    labelColor = c.label;
+    composeLast.labelContrast = contrastRatio(c.fill, c.label);
+  }
+  ctx.fillStyle = labelColor;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = composeFont('sans', '700', btnSize);
+  ctx.fillText(label, bx + bw / 2, y + btnH / 2 + btnSize * 0.04);
+}
+/* Calls to action from cta.gallery's most common shapes. */
+function composeCtaDraw(ctx, kind, o) {
+  const { x, y, left, maxW, btnSize, btnH, head, subSize, textColor, lightBg, copy } = o;
+  if (kind === 'email') {
+    const h = btnH * 1.12;
+    const fw = Math.min(maxW, btnSize * 22);
+    const fx = left ? x : x - fw / 2;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.2)'; ctx.shadowBlur = h * 0.4; ctx.shadowOffsetY = h * 0.1;
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    composeRoundRect(ctx, fx, y, fw, h, h / 2); ctx.fill();
+    ctx.restore();
+    if (lightBg) { ctx.strokeStyle = 'rgba(0,0,0,0.14)'; ctx.lineWidth = Math.max(1.5, btnSize * 0.05); composeRoundRect(ctx, fx, y, fw, h, h / 2); ctx.stroke(); }
+    const label = String(copy.button || 'Subscribe').trim() || 'Subscribe';
+    ctx.font = composeFont('sans', '700', btnSize);
+    const bw = ctx.measureText(label).width + btnSize * 2.2;
+    const inset = h * 0.11;
+    const c = composeButtonColors('#ffffff', o.palette, '#111111');
+    ctx.fillStyle = c.fill;
+    composeRoundRect(ctx, fx + fw - bw - inset, y + inset, bw, h - inset * 2, (h - inset * 2) / 2); ctx.fill();
+    composeLast.labelContrast = contrastRatio(c.fill, c.label);
+    ctx.fillStyle = c.label; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(label, fx + fw - bw / 2 - inset, y + h / 2 + btnSize * 0.04);
+    ctx.fillStyle = 'rgba(17,17,17,0.45)'; ctx.textAlign = 'left';
+    ctx.font = composeFont('sans', '500', btnSize);
+    ctx.fillText('you@email.com', fx + h * 0.45, y + h / 2 + btnSize * 0.04);
+  } else if (kind === 'badges') {
+    const bh = btnH * 1.2, bw = bh * 3.05, gap = btnSize * 0.9;
+    let bx = left ? x : x - (bw * 2 + gap) / 2;
+    [['Download on the', 'App Store', 'apple'], ['GET IT ON', 'Google Play', 'play']].forEach(([small, big, icon]) => {
+      ctx.fillStyle = '#000000';
+      composeRoundRect(ctx, bx, y, bw, bh, bh * 0.2); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = Math.max(1.5, bh * 0.02);
+      composeRoundRect(ctx, bx, y, bw, bh, bh * 0.2); ctx.stroke();
+      const ix = bx + bh * 0.22, iy = y + bh * 0.22, is = bh * 0.56;
+      if (icon === 'apple') {
+        const g = ctx.createLinearGradient(ix, iy, ix, iy + is);
+        g.addColorStop(0, '#1ec8ff'); g.addColorStop(1, '#1a6dff');
+        ctx.fillStyle = g; composeRoundRect(ctx, ix, iy, is, is, is * 0.24); ctx.fill();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = is * 0.09; ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(ix + is * 0.3, iy + is * 0.72); ctx.lineTo(ix + is * 0.52, iy + is * 0.28);
+        ctx.moveTo(ix + is * 0.7, iy + is * 0.72); ctx.lineTo(ix + is * 0.48, iy + is * 0.28);
+        ctx.moveTo(ix + is * 0.24, iy + is * 0.6); ctx.lineTo(ix + is * 0.76, iy + is * 0.6);
+        ctx.stroke(); ctx.lineCap = 'butt';
+      } else {
+        const tri = (c, a, b2, d) => { ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b2); ctx.lineTo(...d); ctx.closePath(); ctx.fill(); };
+        const P = (u, v) => [ix + is * u, iy + is * v];
+        tri('#00d7fe', P(0.12, 0.02), P(0.62, 0.5), P(0.12, 0.98));
+        tri('#00f076', P(0.12, 0.02), P(0.8, 0.34), P(0.62, 0.5));
+        tri('#ff3a44', P(0.12, 0.98), P(0.62, 0.5), P(0.8, 0.66));
+        tri('#ffd500', P(0.62, 0.5), P(0.8, 0.34), P(0.96, 0.5));
+        tri('#ffd500', P(0.62, 0.5), P(0.96, 0.5), P(0.8, 0.66));
+      }
+      ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+      ctx.font = composeFont('sans', '500', bh * 0.17);
+      ctx.fillText(small, ix + is + bh * 0.16, y + bh * 0.42);
+      ctx.font = composeFont('sans', '700', bh * 0.3);
+      ctx.fillText(big, ix + is + bh * 0.14, y + bh * 0.76);
+      bx += bw + gap;
+    });
+    composeLast.labelContrast = 21;
+  } else if (kind === 'pricing') {
+    const feats = composeFeatureList();
+    const cw = Math.min(maxW, head * 6.8);
+    const ch = composeCtaHeight('pricing', head, btnH, subSize);
+    const cx = left ? x : x - cw / 2;
+    const p = head * 0.5;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.25)'; ctx.shadowBlur = head * 0.6; ctx.shadowOffsetY = head * 0.15;
+    ctx.fillStyle = lightBg ? 'rgba(255,255,255,0.72)' : 'rgba(255,255,255,0.12)';
+    composeRoundRect(ctx, cx, y, cw, ch, head * 0.35); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = lightBg ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = Math.max(1.5, head * 0.02);
+    composeRoundRect(ctx, cx, y, cw, ch, head * 0.35); ctx.stroke();
+    let yy = y + p;
+    ctx.fillStyle = textColor; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.font = composeFont(composeState.font, '800', head * 0.95);
+    const price = String(composeState.price || '').trim() || 'Free';
+    ctx.fillText(price, cx + p, yy);
+    const pw = ctx.measureText(price).width;
+    ctx.globalAlpha = 0.7;
+    ctx.font = composeFont('sans', '500', subSize);
+    ctx.fillText(String(composeState.priceNote || ''), cx + p + pw + head * 0.2, yy + head * 0.95 - subSize * 1.35);
+    ctx.globalAlpha = 1;
+    yy += head * 1.05;
+    if (feats.length) {
+      yy += head * 0.3;
+      ctx.font = composeFont('sans', '500', subSize);
+      feats.forEach(f => {
+        ctx.globalAlpha = 0.95;
+        ctx.fillText('✓', cx + p, yy);
+        ctx.globalAlpha = 0.88;
+        const fl = composeWrap(ctx, f, cw - p * 2 - subSize * 1.6)[0] || '';
+        ctx.fillText(fl, cx + p + subSize * 1.6, yy);
+        yy += subSize * 1.65;
+      });
+      ctx.globalAlpha = 1;
+    }
+    yy += head * 0.4;
+    const label = String(copy.button || 'Get it').trim() || 'Get it';
+    composeButton(ctx, cx + p, yy, cw - p * 2, btnH, btnSize, label, o);
+  }
+}
+/* App Store shot: the device below the caption, showing the user's
+   screenshot (or the current wallpaper). Poses from ScreensDesign's most
+   used layouts: rising from the bottom edge, whole, tilted, or a pair. */
 function composePhone(ctx, k, T) {
-  const pw = T.w * 0.74, ph = pw * 2.17;
-  const px = (T.w - pw) / 2, py = T.h * 0.235;
-  const R = pw * 0.15, bez = pw * 0.032;
+  const st = composeState;
+  const dev = DEVICE_KINDS[st.device] && DEVICE_KINDS[st.device].tall && st.device !== 'watch' ? st.device : 'iphone';
+  const pose = st.appPose || 'bleed';
+  const w0 = T.w * (dev === 'ipad' ? 0.84 : 0.74);
   ctx.save();
   ctx.scale(k, k);
-  ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.45)';
-  ctx.shadowBlur = pw * 0.12; ctx.shadowOffsetY = pw * 0.04;
-  ctx.fillStyle = '#0b0b0d';
-  composeRoundRect(ctx, px, py, pw, ph, R); ctx.fill();
-  ctx.restore();
-  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-  ctx.lineWidth = pw * 0.006;
-  composeRoundRect(ctx, px + pw * 0.004, py + pw * 0.004, pw - pw * 0.008, ph - pw * 0.008, R); ctx.stroke();
-  const sx = px + bez, sy = py + bez, sw = pw - bez * 2, sh = ph - bez * 2;
-  ctx.save();
-  composeRoundRect(ctx, sx, sy, sw, sh, R - bez); ctx.clip();
-  const shot = composeState.shot;
-  if (shot) {
-    const s = Math.max(sw / shot.naturalWidth, sh / shot.naturalHeight);
-    const dw = shot.naturalWidth * s, dh = shot.naturalHeight * s;
-    ctx.drawImage(shot, sx + (sw - dw) / 2, sy, dw, dh);
+  const rot = (b, a) => { ctx.translate(b.x + b.w / 2, b.y + b.h / 2); ctx.rotate(a); ctx.translate(-(b.x + b.w / 2), -(b.y + b.h / 2)); };
+  if (pose === 'whole') {
+    const b = deviceFit(dev, T.w / 2, T.h * 0.615, w0, T.h * 0.66);
+    deviceDraw(ctx, dev, b, composeScreenPaint(k, dev, 0));
+  } else if (pose === 'tilt') {
+    const b = deviceFit(dev, T.w / 2, 0, w0 * 0.95, 99999);
+    b.y = T.h * 0.27;
+    ctx.save(); rot(b, -0.12);
+    deviceDraw(ctx, dev, b, composeScreenPaint(k, dev, 0));
+    ctx.restore();
+  } else if (pose === 'two') {
+    const b2 = deviceFit(dev, T.w * 0.64, 0, w0 * 0.72, 99999); b2.y = T.h * 0.3;
+    ctx.save(); rot(b2, 0.1); deviceDraw(ctx, dev, b2, composeScreenPaint(k, dev, 1)); ctx.restore();
+    const b1 = deviceFit(dev, T.w * 0.38, 0, w0 * 0.72, 99999); b1.y = T.h * 0.36;
+    ctx.save(); rot(b1, -0.06); deviceDraw(ctx, dev, b1, composeScreenPaint(k, dev, 0)); ctx.restore();
   } else {
-    const bw = Math.max(2, Math.round(sw * k)), bh = Math.max(2, Math.round(sh * k));
-    const buf = wpBuf('compose:screen', bw, bh);
-    const bc = buf.getContext('2d');
-    bc.clearRect(0, 0, bw, bh);
-    wpRenderScene(bc, bw, bh, (wallpaperFrozenT || 3) + 1.7, wallpaperState, { bufKey: 'composeScreen' });
-    ctx.drawImage(buf, 0, 0, bw, bh, sx, sy, sw, sh);
-    /* status bar so it reads as a phone screen */
-    ctx.fillStyle = '#ffffff';
-    ctx.font = composeFont('sans', '600', pw * 0.04);
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-    ctx.globalAlpha = 0.92;
-    ctx.fillText('9:41', sx + sw * 0.11, sy + pw * 0.075);
-    ctx.globalAlpha = 1;
+    const b = deviceFit(dev, T.w / 2, 0, w0, 99999);
+    b.y = T.h * 0.235;
+    deviceDraw(ctx, dev, b, composeScreenPaint(k, dev, 0));
   }
-  ctx.restore();
-  /* Dynamic Island */
-  ctx.fillStyle = '#000';
-  composeRoundRect(ctx, px + pw / 2 - pw * 0.15, sy + pw * 0.035, pw * 0.3, pw * 0.085, pw * 0.0425); ctx.fill();
   ctx.restore();
 }
 
@@ -8712,7 +9052,8 @@ function composeChecks() {
   } else {
     const b = String(copy.button || '').trim();
     const words = b.split(/\s+/).filter(Boolean);
-    if (!b) items.push([false, 'Add a button — one clear next step']);
+    if (composeState.cta === 'badges') items.push([true, 'Store badges take people straight to the download']);
+    else if (!b) items.push([false, 'Add a button — one clear next step']);
     else {
       items.push([COMPOSE_VERBS.test(b) && !COMPOSE_GENERIC.test(b), COMPOSE_GENERIC.test(b) ? `“${b}” is generic — say what they get` : COMPOSE_VERBS.test(b) ? 'Button starts with an action' : 'Start the button with a verb (Get, Start, Join…)']);
       items.push([words.length <= 5, words.length <= 5 ? 'Button is short' : `Button is ${words.length} words — 5 or fewer`]);
@@ -8785,18 +9126,34 @@ function composeSyncUI() {
   document.getElementById('composeScrimVal').textContent = st.scrim;
   composeOverlay.querySelectorAll('[data-compose-cta]').forEach(el => { el.hidden = isApp; });
   composeOverlay.querySelector('[data-compose-layout]').hidden = isApp;
-  composeOverlay.querySelector('[data-compose-shot]').hidden = !isApp;
   composeOverlay.querySelector('.compose-goal-row').hidden = isApp;
-  document.getElementById('btnComposeShot').textContent = st.shot ? '🖼 Change screenshot' : '🖼 Add your app screenshot';
+  document.getElementById('btnComposeShot').textContent = st.shot ? '🖼 Change screenshot' : (isApp ? '🖼 Add your app screenshot' : '🖼 Add a screenshot');
   document.getElementById('btnComposeHtml').hidden = isApp;
   composeOverlay.querySelectorAll('#composeSource [data-src]').forEach(b => {
     b.classList.toggle('active', b.dataset.src === st.source);
     b.setAttribute('aria-pressed', b.dataset.src === st.source ? 'true' : 'false');
   });
-  composeOverlay.querySelectorAll('#composeLayout [data-layout]').forEach(b => {
-    b.classList.toggle('active', b.dataset.layout === st.layout);
-    b.setAttribute('aria-pressed', b.dataset.layout === st.layout ? 'true' : 'false');
+  document.getElementById('composeLayout').value = st.layout;
+  document.getElementById('composeDevice').value = st.device;
+  document.getElementById('composeCta').value = st.cta;
+  document.getElementById('composeAppPose').value = st.appPose;
+  document.getElementById('composePrice').value = st.price || '';
+  document.getElementById('composePriceNote').value = st.priceNote || '';
+  document.getElementById('composeFeatures').value = st.features || '';
+  const usesDevice = isApp || ((st.layout === 'split' || st.layout === 'device') && st.cta !== 'popup');
+  composeOverlay.querySelector('[data-compose-device]').hidden = !usesDevice;
+  composeOverlay.querySelector('[data-compose-pose]').hidden = !isApp;
+  composeOverlay.querySelector('[data-compose-ctakind]').hidden = isApp;
+  composeOverlay.querySelectorAll('[data-compose-pricing]').forEach(el => { el.hidden = isApp || st.cta !== 'pricing'; });
+  composeOverlay.querySelector('[data-compose-screens]').hidden = !isApp;
+  document.getElementById('btnComposeSet').hidden = !isApp;
+  composeOverlay.querySelectorAll('#composeScreens [data-screen]').forEach(b => {
+    const on = +b.dataset.screen === st.appIndex;
+    b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
   });
+  composeOverlay.querySelector('[data-compose-shot]').hidden = !usesDevice;
+  const devSel = document.getElementById('composeDevice');
+  [...devSel.options].forEach(o => { o.hidden = isApp && !['iphone', 'android', 'ipad'].includes(o.value); });
 }
 function openCompose(source) {
   if (source) composeState.source = source;
@@ -8829,6 +9186,7 @@ document.getElementById('composeTemplate').addEventListener('change', (e) => {
 });
 document.getElementById('composeGoal').addEventListener('change', (e) => {
   composeState.goal = e.target.value;
+  if (composeState.ctaAuto) composeState.cta = { newsletter: 'email', waitlist: 'email', app: 'badges' }[composeState.goal] || 'button';
   composeState.suggest[composeState.goal] = -1;
   composeSuggest();
 });
@@ -8839,7 +9197,7 @@ function composeSuggest() {
   const i = ((composeState.suggest[key] ?? 0) + 1 + list.length) % list.length;
   composeState.suggest[key] = i;
   const c = list[i];
-  if (isApp) composeState.appCopy = { eyebrow: '', headline: c.headline, sub: c.sub };
+  if (isApp) { composeState.appCopy = { eyebrow: '', headline: c.headline, sub: c.sub }; composeState.appSet[composeState.appIndex] = composeState.appCopy; }
   else Object.assign(composeState, { eyebrow: c.eyebrow, headline: c.headline, sub: c.sub, button: c.button, link: c.link });
   composeSyncUI(); composeDraw(); composeSave();
   haptic(8);
@@ -8848,9 +9206,53 @@ document.getElementById('btnComposeSuggest').addEventListener('click', composeSu
 composeOverlay.querySelectorAll('#composeSource [data-src]').forEach(b => b.addEventListener('click', () => {
   composeState.source = b.dataset.src; composeSyncUI(); composeDraw(); composeSave();
 }));
-composeOverlay.querySelectorAll('#composeLayout [data-layout]').forEach(b => b.addEventListener('click', () => {
-  composeState.layout = b.dataset.layout; composeSyncUI(); composeDraw(); composeSave();
+document.getElementById('composeLayout').addEventListener('change', (e) => {
+  composeState.layout = e.target.value;
+  const dk = DEVICE_KINDS[composeState.device];
+  const wideT = COMPOSE_TEMPLATES[composeState.template].w > COMPOSE_TEMPLATES[composeState.template].h * 1.2;
+  if (composeState.layout === 'split' && wideT && dk && !dk.tall && composeState.device !== 'browser') composeState.device = 'iphone';
+  composeSyncUI(); composeDraw(); composeSave();
+});
+document.getElementById('composeDevice').addEventListener('change', (e) => { composeState.device = e.target.value; composeDraw(); composeSave(); });
+document.getElementById('composeAppPose').addEventListener('change', (e) => { composeState.appPose = e.target.value; composeDraw(); composeSave(); });
+document.getElementById('composeCta').addEventListener('change', (e) => {
+  composeState.cta = e.target.value; composeState.ctaAuto = false;
+  composeSyncUI(); composeDraw(); composeSave();
+});
+[['composePrice', 'price'], ['composePriceNote', 'priceNote'], ['composeFeatures', 'features']].forEach(([id, key]) => {
+  const el = document.getElementById(id);
+  el.addEventListener('input', () => { composeState[key] = el.value; composeDraw(); });
+  el.addEventListener('change', composeSave);
+});
+composeOverlay.querySelectorAll('#composeScreens [data-screen]').forEach(b => b.addEventListener('click', () => {
+  composeState.appIndex = +b.dataset.screen;
+  composeState.appCopy = composeState.appSet[composeState.appIndex];
+  composeSyncUI(); composeDraw();
 }));
+document.getElementById('btnComposeSet').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  const T = COMPOSE_TEMPLATES.appstore;
+  btn.disabled = true;
+  const keep = composeState.appIndex;
+  try {
+    for (let i = 0; i < composeState.appSet.length; i++) {
+      composeState.appIndex = i; composeState.appCopy = composeState.appSet[i];
+      const c = document.createElement('canvas');
+      c.width = T.w; c.height = T.h;
+      composeRender(c.getContext('2d'), T.w, T.h);
+      const blob = await new Promise(res => c.toBlob(res, 'image/png'));
+      if (blob) await saveFile(blob, `gradii-appstore-${i + 1}-${T.w}x${T.h}.png`, 'image/png');
+      await new Promise(r => setTimeout(r, 350));
+    }
+    showToast('4 App Store screenshots saved');
+    haptic(12);
+  } catch (err) {
+    showToast('Could not save the screenshots');
+  } finally {
+    composeState.appIndex = keep; composeState.appCopy = composeState.appSet[keep];
+    btn.disabled = false; composeDraw();
+  }
+});
 document.getElementById('composeFont').addEventListener('change', (e) => { composeState.font = e.target.value; composeLoadFont(); composeDraw(); composeSave(); });
 document.getElementById('composeBtnStyle').addEventListener('change', (e) => { composeState.btnStyle = e.target.value; composeDraw(); composeSave(); });
 document.getElementById('composeScrim').addEventListener('input', (e) => {
@@ -8932,13 +9334,33 @@ function composeHtml() {
   <div style="max-width: 46rem;">${copy.eyebrow ? `
     <p style="display: inline-block; margin: 0 0 1.2rem; padding: .45em 1em; border-radius: 999px; background: ${textColor === '#111111' ? 'rgba(0,0,0,.08)' : 'rgba(255,255,255,.16)'}; font-size: .8rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;">${composeEsc(copy.eyebrow)}</p>` : ''}
     <h1 style="margin: 0; font-family: ${families[st.font] || families.sans}; font-weight: ${headWeight}; font-size: clamp(2.4rem, 6vw, 4.8rem); line-height: 1.04; letter-spacing: -0.02em; text-wrap: balance;">${composeEsc(copy.headline)}</h1>${copy.sub ? `
-    <p style="margin: 1.2rem ${left ? '0' : 'auto'} 0; max-width: 36rem; font-size: clamp(1.05rem, 2vw, 1.3rem); line-height: 1.5; opacity: .86;">${composeEsc(copy.sub)}</p>` : ''}${copy.button || copy.link ? `
+    <p style="margin: 1.2rem ${left ? '0' : 'auto'} 0; max-width: 36rem; font-size: clamp(1.05rem, 2vw, 1.3rem); line-height: 1.5; opacity: .86;">${composeEsc(copy.sub)}</p>` : ''}${(copy.button || copy.link) && !['email', 'badges', 'pricing'].includes(st.cta) ? `
     <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 1.4rem; justify-content: ${left ? 'flex-start' : 'center'}; margin-top: 2.2rem;">${copy.button ? `
       <a href="#" style="display: inline-block; padding: .95em 1.7em; border-radius: ${radius}; font-weight: 700; font-size: 1.05rem; text-decoration: none; ${btnCss}">${composeEsc(copy.button)}</a>` : ''}${copy.link ? `
       <a href="#" style="color: inherit; font-weight: 600; text-decoration: none;">${composeEsc(copy.link)}</a>` : ''}
-    </div>` : ''}
+    </div>` : ''}${composeHtmlCta(st, copy, left, btnCss, radius, textColor)}
   </div>
 </section>`;
+}
+function composeHtmlCta(st, copy, left, btnCss, radius, textColor) {
+  const just = left ? 'flex-start' : 'center';
+  if (st.cta === 'email') return `
+    <form style="display: flex; gap: 6px; max-width: 30rem; margin: 2.2rem ${left ? '0' : 'auto'} 0; padding: 6px; border-radius: 999px; background: rgba(255,255,255,.95);" onsubmit="return false">
+      <input type="email" required placeholder="you@email.com" aria-label="Email address" style="flex: 1; min-width: 0; border: 0; background: transparent; padding: 0 1em; font: inherit; color: #111; outline: none;">
+      <button style="padding: .85em 1.5em; border-radius: 999px; font-weight: 700; font-size: 1rem; cursor: pointer; ${btnCss.replace(/border: [^;]+;/, 'border: 0;')}">${composeEsc(copy.button || 'Subscribe')}</button>
+    </form>`;
+  if (st.cta === 'badges') return `
+    <div style="display: flex; flex-wrap: wrap; gap: 12px; justify-content: ${just}; margin-top: 2.2rem;">
+      <a href="#" style="display: inline-flex; flex-direction: column; padding: .55em 1.2em; border-radius: 12px; background: #000; color: #fff; border: 1px solid rgba(255,255,255,.45); text-decoration: none; line-height: 1.1;"><small style="font-size: .7rem;">Download on the</small><strong style="font-size: 1.2rem;">App Store</strong></a>
+      <a href="#" style="display: inline-flex; flex-direction: column; padding: .55em 1.2em; border-radius: 12px; background: #000; color: #fff; border: 1px solid rgba(255,255,255,.45); text-decoration: none; line-height: 1.1;"><small style="font-size: .7rem;">GET IT ON</small><strong style="font-size: 1.2rem;">Google Play</strong></a>
+    </div>`;
+  if (st.cta === 'pricing') return `
+    <div style="max-width: 22rem; margin: 2.2rem ${left ? '0' : 'auto'} 0; padding: 1.6rem; border-radius: 20px; text-align: left; background: rgba(255,255,255,${textColor === '#111111' ? '.72' : '.12'}); border: 1px solid rgba(255,255,255,.35); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);">
+      <p style="margin: 0; font-size: 2.6rem; font-weight: 800;">${composeEsc(st.price)} <span style="font-size: 1rem; font-weight: 500; opacity: .7;">${composeEsc(st.priceNote)}</span></p>
+      <ul style="list-style: none; padding: 0; margin: 1rem 0 1.4rem; line-height: 1.9;">${composeFeatureList().map(f => `<li>✓ ${composeEsc(f)}</li>`).join('')}</ul>
+      <a href="#" style="display: block; text-align: center; padding: .95em 1.7em; border-radius: ${radius}; font-weight: 700; text-decoration: none; ${btnCss}">${composeEsc(copy.button || 'Get it')}</a>
+    </div>`;
+  return '';
 }
 document.getElementById('btnComposeHtml').addEventListener('click', (e) => copyText(composeHtml(), 'HTML copied — paste it into your site', e.currentTarget));
 
@@ -8975,9 +9397,71 @@ const IDEAS = [
   { id: 'party', name: 'Party Mode', pattern: 'conicSpin', speed: 0.6, colors: ['#fffdf5', '#f7971e', '#ffd200', '#a8ff78'], effects: { particles: 'confetti', particleAmount: 0.5 }, tags: ['bold', 'web'] },
   { id: 'goldenHour', name: 'Golden Hour', pattern: 'paperLayers', speed: 0.6, colors: ['#fdf6ec', '#f6c28b', '#e76f51', '#2a9d8f', '#264653'], effects: { light: 'rays', lightAmount: 0.55, lightAngle: 0.3, leak: 0.25 }, tags: ['calm', 'web'] },
   { id: 'blueprint', name: 'Blueprint', pattern: 'flowingMesh', speed: 0.5, colors: ['#0b2545', '#13315c', '#134074', '#8da9c4'], effects: { pattern: 'grid', patternAmount: 0.45, patternSize: 0.3, grain: 0.08 }, tags: ['calm', 'web'] },
+  { id: 'reededLilac', name: 'Reeded Lilac', pattern: 'glMolten', speed: 0.6, colors: ['#1a1030', '#b388ff', '#ff80ab', '#8c9eff'], effects: { sheet: 'reeded', sheetSize: 0.45, sheetDepth: 0.6, sheetSpectrum: 0.45, sheetShine: 0.5 }, tags: ['live', 'glass', 'web'] },
+  { id: 'showerGlass', name: 'Shower Glass', pattern: 'flowingMesh', speed: 0.6, colors: ['#0f2027', '#2c5364', '#00c9ff', '#92fe9d'], effects: { sheet: 'frosted', sheetSize: 0.35, sheetDepth: 0.7, sheetFrost: 0.4, sheetHaze: 0.15 }, tags: ['glass', 'calm'] },
+  { id: 'glassBlocks', name: 'Glass Bricks', pattern: 'glSatin', speed: 0.5, colors: ['#10141f', '#ff9f1c', '#2ec4b6', '#e71d36'], effects: { sheet: 'blocks', sheetSize: 0.5, sheetDepth: 0.6, sheetShine: 0.6, sheetShade: 0.5 }, tags: ['live', 'glass', 'bold'] },
+  { id: 'crystalBall', name: 'Crystal Ball', pattern: 'glIridescent', speed: 0.6, colors: ['#07070b', '#a1ffce', '#faffd1', '#c471f5'], effects: { sheet: 'lens', sheetSize: 0.65, sheetDepth: 0.8, sheetSpectrum: 0.7, sheetShine: 0.7 }, tags: ['live', 'glass', 'bold'] },
+  { id: 'prismShards', name: 'Prism Shards', pattern: 'glPolar', speed: 0.6, colors: ['#05060d', '#00f5d4', '#9b5de5', '#f15bb5'], effects: { sheet: 'crystal', sheetSize: 0.5, sheetDepth: 0.6, sheetSpectrum: 0.8, sheetShine: 0.6 }, tags: ['live', 'glass', 'bold'] },
+  { id: 'rippleWindow', name: 'Ripple Window', pattern: 'glCaustics', speed: 0.6, colors: ['#001219', '#005f73', '#0a9396', '#e9d8a6'], effects: { sheet: 'ripple', sheetSize: 0.4, sheetDepth: 0.55, sheetSpeed: 0.4 }, tags: ['live', 'glass', 'calm'] },
+  { id: 'digitalRain', name: 'Digital Rain', pattern: 'glVortex', speed: 0.7, colors: ['#000000', '#00ff66', '#00aa44', '#003311'], effects: { stylize: 'ascii', stylizeSize: 0.25, asciiInk: 'terminal', asciiSet: 'kana', asciiMotion: 'rain', asciiBg: 'black' }, tags: ['live', 'digital', 'bold'] },
+  { id: 'amberTerminal', name: 'Amber Terminal', pattern: 'glMolten', speed: 0.6, colors: ['#0b0600', '#ff9f1c', '#ffbf69', '#7f4f24'], effects: { stylize: 'ascii', stylizeSize: 0.3, asciiInk: 'amber', asciiMotion: 'shimmer', film: 0.3 }, tags: ['live', 'digital', 'retro'] },
+  { id: 'brailleMist', name: 'Braille Mist', pattern: 'glPolar', speed: 0.6, colors: ['#050510', '#7f5af0', '#2cb67d', '#e0e0ff'], effects: { stylize: 'ascii', stylizeSize: 0.2, asciiSet: 'braille', asciiBg: 'dim' }, tags: ['live', 'digital', 'calm'] },
+  { id: 'ledBoard', name: 'LED Board', pattern: 'auroraFlow', speed: 0.8, colors: ['#030303', '#ff006e', '#3a86ff', '#ffbe0b'], effects: { stylize: 'led', stylizeSize: 0.3, bloom: 0.4 }, tags: ['digital', 'bold'] },
+  { id: 'thermalCam', name: 'Thermal Cam', pattern: 'glMolten', speed: 0.7, colors: ['#000000', '#ffffff', '#888888', '#444444'], effects: { stylize: 'thermal' }, tags: ['live', 'digital', 'bold'] },
+  { id: 'crtArcade', name: 'CRT Arcade', pattern: 'synthwave', speed: 1.0, colors: ['#0d0221', '#ff2a6d', '#05d9e8', '#d1f7ff'], effects: { stylize: 'crt', stylizeSize: 0.4, warp: 'fisheye', warpAmount: 0.35, bloom: 0.35 }, tags: ['digital', 'retro', 'bold'] },
+  { id: 'neonOutline', name: 'Neon Outline', pattern: 'glVortex', speed: 0.6, colors: ['#05010f', '#ff00e5', '#00e5ff', '#7c4dff'], effects: { stylize: 'neon', bloom: 0.5 }, tags: ['live', 'digital', 'bold'] },
+  { id: 'brickPop', name: 'Brick Pop', pattern: 'conicSpin', speed: 0.5, colors: ['#ffffff', '#ff595e', '#ffca3a', '#1982c4'], effects: { stylize: 'lego', stylizeSize: 0.4 }, tags: ['digital', 'bold'] },
+  { id: 'engraved', name: 'Engraved Note', pattern: 'glMarble', speed: 0.4, colors: ['#f5f0e6', '#2b2118', '#7a6a58', '#c2a878'], effects: { stylize: 'engrave', stylizeSize: 0.3 }, tags: ['print', 'calm'] },
+  { id: 'kaleidoBloom', name: 'Kaleido Bloom', pattern: 'glIridescent', speed: 0.6, colors: ['#14001f', '#ff4ecd', '#ffd23f', '#3bceac'], effects: { warp: 'kaleido', warpAmount: 0.45, bloom: 0.3 }, tags: ['live', 'bold'] },
+  { id: 'whirlpool', name: 'Whirlpool', pattern: 'glCaustics', speed: 0.7, colors: ['#011627', '#2ec4b6', '#cbf3f0', '#0b3954'], effects: { warp: 'twirl', warpAmount: 0.6 }, tags: ['live', 'calm'] },
+  { id: 'tinyTown', name: 'Tiny Town', pattern: 'paperLayers', speed: 0.6, colors: ['#e8f1f2', '#f4a261', '#2a9d8f', '#264653', '#e76f51'], effects: { blur: 'tiltshift', blurAmount: 0.7, blurFocus: 0.55, tone: true, toneSat: 0.7 }, tags: ['calm', 'web'] },
+  { id: 'warpSpeed', name: 'Warp Speed', pattern: 'starfield', speed: 1.2, colors: ['#000005', '#ffffff', '#8ecae6', '#ffb703'], effects: { blur: 'zoom', blurAmount: 0.6, bloom: 0.5 }, tags: ['bold'] },
+  { id: 'dreamyBloom', name: 'Dreamy Bloom', pattern: 'glSatin', speed: 0.5, colors: ['#fff0f6', '#ffafcc', '#cdb4db', '#a2d2ff'], effects: { blur: 'soft', blurAmount: 0.35, bloom: 0.45, grain: 0.06 }, tags: ['live', 'calm', 'web'] },
+  { id: 'oldReel', name: 'Old Reel', pattern: 'flowingMesh', speed: 0.6, colors: ['#1b1206', '#d4a373', '#7f5539', '#faedcd'], effects: { film: 0.6, filmScratches: 0.6, filmFlicker: 0.5, grain: 0.3, vignette: 0.5 }, tags: ['retro', 'print'] },
+  { id: 'polarPlanet', name: 'Tiny Planet', pattern: 'glPolar', speed: 0.7, colors: ['#020617', '#22d3ee', '#a78bfa', '#f472b6'], effects: { warp: 'polar', warpAmount: 1, vignette: 0.4 }, tags: ['live', 'bold'] },
+  { id: 'spinCycle', name: 'Spin Cycle', pattern: 'conicSpin', speed: 0.8, colors: ['#0a0a0a', '#ff006e', '#8338ec', '#3a86ff'], effects: { blur: 'spin', blurAmount: 0.6, glow: 0.2 }, tags: ['bold'] },
+  { id: 'mirrorLake', name: 'Mirror Lake', pattern: 'glMolten', speed: 0.5, colors: ['#03045e', '#0077b6', '#00b4d8', '#caf0f8'], effects: { warp: 'mirror', sheet: 'ripple', sheetSize: 0.6, sheetDepth: 0.35 }, tags: ['live', 'calm', 'glass'] },
 ];
-const IDEA_FILTERS = [['all', 'All'], ['live', 'Live'], ['calm', 'Calm'], ['bold', 'Bold'], ['glass', 'Glass'], ['retro', 'Retro'], ['web', 'For websites'], ['classic', 'Classics']];
-const IDEA_FX_NAMES = { glow: 'glow', light: 'light', leak: 'light leak', flare: 'flare', bokeh: 'bokeh', sparkles: 'sparkles', glass: 'glass', rain: 'rain', waves: 'waves', pattern: 'pattern', texture: 'texture', stylize: 'stylize', tone: 'tone', chroma: 'chroma', duotone: 'duotone', grain: 'grain', vignette: 'vignette', particles: 'particles', text: 'words' };
+const IDEA_FILTERS = [['all', 'All'], ['saved', '♥\uFE0E Saved'], ['live', 'Live'], ['calm', 'Soft'], ['fluid', 'Fluid'], ['glass', 'Glass'], ['pattern', 'Pattern'], ['dark', 'Dark'], ['light', 'Light'], ['print', 'Print'], ['digital', 'Digital'], ['bold', 'Bold'], ['retro', 'Retro'], ['web', 'For websites'], ['classic', 'Classics']];
+const IDEA_FLUID = new Set(['glMolten', 'glSatin', 'glMarble', 'glIridescent', 'glCaustics', 'glPolar', 'glVortex', 'silk', 'ink', 'flowingMesh', 'auroraFlow', 'lavaLamp', 'plasma', 'perlinClouds', 'waveBands']);
+/* Categories are worked out from what an idea is made of, so new ideas
+   land in the right places without hand-tagging. */
+function ideaTags(idea) {
+  if (idea._tags) return idea._tags;
+  const t = new Set(idea.tags || []);
+  const st = WP_STYLE_MAP[idea.pattern];
+  const fx = idea.effects || {};
+  if (st && st.cat === 'shader') t.add('live');
+  if (IDEA_FLUID.has(idea.pattern)) t.add('fluid');
+  if ((st && st.cat === 'glass') || (fx.sheet && fx.sheet !== 'none') || (fx.glass && fx.glass !== 'none') || fx.rain > 0) t.add('glass');
+  if ((st && st.cat === 'patterns') || (fx.pattern && fx.pattern !== 'none')) t.add('pattern');
+  if (['paper', 'halftone'].includes(fx.texture) || ['halftone', 'engrave'].includes(fx.stylize) || ['grainyPoster', 'halftone', 'bauhaus'].includes(idea.pattern) || fx.film > 0) t.add('print');
+  if (['ascii', 'pixel', 'dither', 'led', 'lego', 'crt', 'thermal', 'neon', 'mosaic', 'hex'].includes(fx.stylize)) t.add('digital');
+  const bg = idea.colors && idea.colors[0];
+  if (/^#[0-9a-f]{6}$/i.test(bg || '')) {
+    const c = hexToRgb(bg);
+    const L = relLuminance(c.r, c.g, c.b);
+    if (L < 0.06) t.add('dark');
+    else if (L > 0.55) t.add('light');
+  }
+  return (idea._tags = [...t]);
+}
+function ideaFaves() {
+  try { const l = JSON.parse(localStorage.getItem('gradii_idea_faves') || '[]'); return new Set(Array.isArray(l) ? l : []); } catch (e) { return new Set(); }
+}
+function ideaToggleFave(id) {
+  const f = ideaFaves();
+  if (f.has(id)) f.delete(id); else f.add(id);
+  try { localStorage.setItem('gradii_idea_faves', JSON.stringify([...f])); } catch (e) { /* private mode */ }
+  return f.has(id);
+}
+function ideaMatches(idea, q) {
+  if (!q) return true;
+  const st = WP_STYLE_MAP[idea.pattern];
+  const hay = [idea.name, st ? st.name : idea.pattern, ideaWhat(idea), ...ideaTags(idea).map(t => (IDEA_FILTERS.find(f => f[0] === t) || [t, t])[1])].join(' ').toLowerCase();
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every(w => hay.includes(w));
+}
+const IDEA_FX_NAMES = { sheet: 'glass sheet', warp: 'distort', blur: 'blur', bloom: 'bloom', film: 'old film', glow: 'glow', light: 'light', leak: 'light leak', flare: 'flare', bokeh: 'bokeh', sparkles: 'sparkles', glass: 'glass', rain: 'rain', waves: 'waves', pattern: 'pattern', texture: 'texture', stylize: 'stylize', tone: 'tone', chroma: 'chroma', duotone: 'duotone', grain: 'grain', vignette: 'vignette', particles: 'particles', text: 'words' };
 function ideaList() {
   return IDEAS.concat(WALLPAPER_PRESETS.map(p => ({ id: 'classic-' + p.name, name: p.name, pattern: p.pattern, speed: p.speed, colors: p.colors, effects: p.effects || {}, tags: ['classic'] })));
 }
@@ -8997,7 +9481,7 @@ function ideaWhat(idea) {
   const on = Object.keys(IDEA_FX_NAMES).filter(k => {
     const v = fx[k];
     return v && v !== 'none' && (typeof v !== 'string' || k !== 'text' || v.trim());
-  }).map(k => k === 'stylize' ? fx.stylize : k === 'particles' ? fx.particles : k === 'light' ? (fx.light === 'rays' ? 'god rays' : 'spotlight') : IDEA_FX_NAMES[k]);
+  }).map(k => k === 'stylize' ? (fx.stylize === 'ascii' ? 'ASCII' : fx.stylize) : k === 'warp' ? fx.warp : k === 'blur' ? fx.blur + ' blur' : k === 'particles' ? fx.particles : k === 'light' ? (fx.light === 'rays' ? 'god rays' : 'spotlight') : IDEA_FX_NAMES[k]);
   return [st ? st.name : idea.pattern, ...on.slice(0, 2)].join(' · ');
 }
 function ideaIsPro(idea) {
@@ -9065,7 +9549,24 @@ function renderIdeas() {
       ideasPump();
     });
   }, { root: grid, rootMargin: '200px' }) : null;
-  const list = ideaList().filter(i => ideasFilter === 'all' ? !i.tags.includes('classic') : i.tags.includes(ideasFilter));
+  const faves = ideaFaves();
+  const q = (document.getElementById('ideasSearch') || {}).value || '';
+  const list = ideaList().filter(i => {
+    if (!ideaMatches(i, q.trim())) return false;
+    if (ideasFilter === 'saved') return faves.has(i.id);
+    if (ideasFilter === 'all') return q.trim() ? true : !i.tags.includes('classic');
+    return ideaTags(i).includes(ideasFilter);
+  });
+  const count = document.getElementById('ideasCount');
+  if (count) count.textContent = `${list.length} ${list.length === 1 ? 'look' : 'looks'}`;
+  if (!list.length) {
+    const empty = document.createElement('div');
+    empty.className = 'ideas-empty';
+    empty.innerHTML = ideasFilter === 'saved' && !q.trim()
+      ? '<strong>Nothing saved yet</strong><span>Tap ♡ on any look to keep it here.</span>'
+      : '<strong>No looks match</strong><span>Try another word — like “glass”, “ascii”, “calm” or a color mood.</span>';
+    grid.appendChild(empty);
+  }
   list.forEach(idea => {
     const card = document.createElement('div');
     card.className = 'idea-card';
@@ -9076,6 +9577,20 @@ function renderIdeas() {
     card.querySelector('.idea-name').textContent = idea.name;
     card.querySelector('.idea-what').textContent = ideaWhat(idea);
     card.querySelector('.idea-apply').addEventListener('click', () => applyIdea(idea, false));
+    const fav = document.createElement('button');
+    fav.className = 'idea-fave' + (faves.has(idea.id) ? ' on' : '');
+    fav.setAttribute('aria-pressed', faves.has(idea.id) ? 'true' : 'false');
+    fav.setAttribute('aria-label', (faves.has(idea.id) ? 'Remove ' : 'Save ') + idea.name);
+    fav.textContent = faves.has(idea.id) ? '♥' : '♡';
+    fav.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const on = ideaToggleFave(idea.id);
+      fav.classList.toggle('on', on); fav.textContent = on ? '♥' : '♡';
+      fav.setAttribute('aria-pressed', on ? 'true' : 'false');
+      haptic(8);
+      if (ideasFilter === 'saved' && !on) renderIdeas();
+    });
+    card.querySelector('.idea-apply').after(fav);
     if (idea.tags.includes('web')) {
       const h = document.createElement('button');
       h.className = 'btn btn-sm idea-hero';
@@ -9095,6 +9610,13 @@ function openIdeas() {
   ideasOverlay.classList.add('open');
   renderIdeas();
 }
+(() => {
+  const inp = document.getElementById('ideasSearch');
+  if (!inp) return;
+  let tm = 0;
+  inp.addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(() => { renderIdeas(); document.getElementById('ideasGrid').scrollTop = 0; }, 120); });
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Escape' && inp.value) { e.stopPropagation(); inp.value = ''; renderIdeas(); } });
+})();
 function closeIdeas() { ideasOverlay.classList.remove('open'); }
 document.querySelectorAll('[data-open-ideas]').forEach(b => b.addEventListener('click', openIdeas));
 document.getElementById('btnCloseIdeas').addEventListener('click', closeIdeas);
@@ -10217,7 +10739,9 @@ document.querySelectorAll('.btn-primary, .tab-btn, .nav-btn').forEach(el => el.a
 
 /* ---- device mockup ---- */
 let mockupStudio = 'gradient';
-let mockupDevice = 'phone';
+let mockupDevice = 'iphone';
+let mockupBackdrop = 'soft';
+let mockupPose = 'straight';
 const mockupOverlay = document.getElementById('mockupOverlay');
 const mockupCanvas = document.getElementById('mockupCanvas');
 function roundRectPath(ctx, x, y, w, h, r) {
@@ -10245,80 +10769,63 @@ function drawMockup() {
     : mockupStudio === 'mesh' ? meshState.points.map(p => p.color) : wallpaperState.colors.slice(1))
     .filter(c => /^#[0-9a-f]{6}$/i.test(c));
   const c0 = colors[0] || '#6d5dfc', c1 = colors[colors.length - 1] || '#ff6b9d';
-  // Backdrop: the design's own two ends, washed almost to white — the
-  // device sits in its own light rather than on a generic grey.
-  const bg = ctx.createLinearGradient(0, 0, W, H);
-  bg.addColorStop(0, mixHex(c0, '#ffffff', 0.86));
-  bg.addColorStop(1, mixHex(c1, '#ffffff', 0.9));
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, W, H);
-
-  let body, screen, radius, screenRadius;
-  if (mockupDevice === 'phone') {
-    const bh = H * 0.84, bw = bh * 0.49;
-    body = { x: (W - bw) / 2, y: (H - bh) / 2, w: bw, h: bh }; radius = bw * 0.16;
-    const inset = bw * 0.035;
-    screen = { x: body.x + inset, y: body.y + inset, w: bw - inset * 2, h: bh - inset * 2 }; screenRadius = radius - inset;
-  } else if (mockupDevice === 'tablet') {
-    const bh = H * 0.82, bw = bh * 0.74;
-    body = { x: (W - bw) / 2, y: (H - bh) / 2, w: bw, h: bh }; radius = bw * 0.06;
-    const inset = bw * 0.04;
-    screen = { x: body.x + inset, y: body.y + inset, w: bw - inset * 2, h: bh - inset * 2 }; screenRadius = radius * 0.55;
+  ctx.save();
+  ctx.clearRect(0, 0, W, H);
+  if (mockupBackdrop === 'dark') {
+    const g = ctx.createRadialGradient(W / 2, H * 0.45, 0, W / 2, H * 0.45, W * 0.75);
+    g.addColorStop(0, mixHex(c0, '#16161c', 0.78)); g.addColorStop(1, '#08080a');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  } else if (mockupBackdrop === 'design') {
+    const small = wpBuf('mockup:bd', 48, 36);
+    const sc = small.getContext('2d');
+    renderDesignInto(sc, 48, 36);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(small, -W * 0.05, -H * 0.05, W * 1.1, H * 1.1);
+    ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.fillRect(0, 0, W, H);
+  } else if (mockupBackdrop === 'white') {
+    ctx.fillStyle = '#f7f7f9'; ctx.fillRect(0, 0, W, H);
   } else {
-    const bw = W * 0.72, bh = bw * 0.64;
-    body = { x: (W - bw) / 2, y: H * 0.1, w: bw, h: bh }; radius = bw * 0.025;
-    const inset = bw * 0.028;
-    screen = { x: body.x + inset, y: body.y + inset, w: bw - inset * 2, h: bh - inset * 2.2 }; screenRadius = 4;
+    // The design's own two ends, washed almost to white — the device sits
+    // in its own light rather than on a generic grey.
+    const bg = ctx.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, mixHex(c0, '#ffffff', 0.86));
+    bg.addColorStop(1, mixHex(c1, '#ffffff', 0.9));
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
   }
-  // Soft contact shadow
-  ctx.save();
-  ctx.shadowColor = 'rgba(20, 16, 40, 0.28)';
-  ctx.shadowBlur = 60;
-  ctx.shadowOffsetY = 30;
-  roundRectPath(ctx, body.x, body.y, body.w, body.h, radius);
-  ctx.fillStyle = '#121216';
-  ctx.fill();
-  ctx.restore();
-  // Bezel edge highlight
-  roundRectPath(ctx, body.x + 1.5, body.y + 1.5, body.w - 3, body.h - 3, radius);
-  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-  ctx.lineWidth = 3;
-  ctx.stroke();
-  // Screen content
-  const off = document.createElement('canvas');
-  off.width = Math.round(screen.w); off.height = Math.round(screen.h);
-  renderDesignInto(off.getContext('2d'), off.width, off.height);
-  ctx.save();
-  roundRectPath(ctx, screen.x, screen.y, screen.w, screen.h, screenRadius);
-  ctx.clip();
-  ctx.drawImage(off, screen.x, screen.y);
-  // A faint glass sheen across the top-left
-  const sheen = ctx.createLinearGradient(screen.x, screen.y, screen.x + screen.w * 0.6, screen.y + screen.h * 0.6);
-  sheen.addColorStop(0, 'rgba(255,255,255,0.10)');
-  sheen.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = sheen;
-  ctx.fillRect(screen.x, screen.y, screen.w, screen.h);
-  ctx.restore();
-  if (mockupDevice === 'phone') {
-    const pw = screen.w * 0.3, ph = screen.w * 0.085;
-    roundRectPath(ctx, body.x + (body.w - pw) / 2, screen.y + ph * 0.5, pw, ph, ph / 2);
-    ctx.fillStyle = '#0a0a0c';
-    ctx.fill();
-  } else if (mockupDevice === 'laptop') {
-    const baseY = body.y + body.h;
-    const baseW = body.w * 1.16;
-    ctx.fillStyle = '#c9c9cf';
-    ctx.beginPath();
-    ctx.moveTo(W / 2 - body.w / 2, baseY);
-    ctx.lineTo(W / 2 + body.w / 2, baseY);
-    ctx.lineTo(W / 2 + baseW / 2, baseY + H * 0.035);
-    ctx.lineTo(W / 2 - baseW / 2, baseY + H * 0.035);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#a9a9b1';
-    roundRectPath(ctx, W / 2 - body.w * 0.09, baseY, body.w * 0.18, H * 0.012, 6);
-    ctx.fill();
+  const kind = mockupDevice;
+  const tall = !!(DEVICE_KINDS[kind] || {}).tall;
+  const paint = (shift) => (c, x, y, w, h) => {
+    const off = wpBuf('mockup:screen' + (shift ? 2 : 1), Math.max(2, Math.round(w)), Math.max(2, Math.round(h)));
+    const oc = off.getContext('2d');
+    oc.clearRect(0, 0, off.width, off.height);
+    if (shift && mockupStudio === 'wallpaper') wpRenderScene(oc, off.width, off.height, (wallpaperFrozenT || 3) + 2.3, wallpaperState, { bufKey: 'mockup2' });
+    else renderDesignInto(oc, off.width, off.height);
+    c.drawImage(off, 0, 0, off.width, off.height, x, y, w, h);
+  };
+  const shadow = mockupBackdrop === 'dark' ? 'rgba(0,0,0,0.6)' : undefined;
+  const opts = { shadow, darkChrome: mockupBackdrop === 'dark' };
+  if (mockupPose === 'pair') {
+    if (tall) {
+      const b2 = deviceFit(kind, W * 0.6, H * 0.47, W * 0.4, H * 0.76);
+      ctx.save(); ctx.translate(b2.x + b2.w / 2, b2.y + b2.h / 2); ctx.rotate(0.09); ctx.translate(-(b2.x + b2.w / 2), -(b2.y + b2.h / 2));
+      deviceDraw(ctx, kind, b2, paint(true), opts); ctx.restore();
+      const b1 = deviceFit(kind, W * 0.41, H * 0.53, W * 0.4, H * 0.8);
+      deviceDraw(ctx, kind, b1, paint(false), opts);
+    } else {
+      const b1 = deviceFit(kind, W * 0.45, H * 0.5, W * 0.74, H * 0.76);
+      deviceDraw(ctx, kind, b1, paint(false), opts);
+      const b2 = deviceFit('iphone', W * 0.8, H * 0.6, W * 0.2, H * 0.56);
+      deviceDraw(ctx, 'iphone', b2, paint(true), opts);
+    }
+  } else {
+    const b = tall ? deviceFit(kind, W / 2, H / 2, W * 0.6, H * 0.84) : deviceFit(kind, W / 2, H / 2, W * 0.78, H * 0.8);
+    if (mockupPose === 'tilt') {
+      ctx.translate(W / 2, H / 2); ctx.rotate(-0.13); ctx.scale(0.92, 0.92); ctx.translate(-W / 2, -H / 2);
+    }
+    deviceDraw(ctx, kind, b, paint(false), opts);
   }
+  ctx.restore();
   drawWatermark(ctx, W, H);
 }
 function openMockup(studio) {
@@ -10330,16 +10837,9 @@ function openMockup(studio) {
 document.querySelectorAll('.mockup-btn').forEach(btn => btn.addEventListener('click', (e) => { e.stopPropagation(); openMockup(btn.dataset.mockup); }));
 document.getElementById('btnCloseMockup').addEventListener('click', () => { mockupOverlay.hidden = true; });
 mockupOverlay.addEventListener('click', (e) => { if (e.target === mockupOverlay) mockupOverlay.hidden = true; });
-document.getElementById('mockupDeviceSeg').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-device]');
-  if (!b) return;
-  mockupDevice = b.dataset.device;
-  document.querySelectorAll('#mockupDeviceSeg .seg-btn').forEach(x => {
-    x.classList.toggle('active', x === b);
-    x.setAttribute('aria-checked', x === b ? 'true' : 'false');
-  });
-  drawMockup();
-});
+document.getElementById('mockupDevice').addEventListener('change', (e) => { mockupDevice = e.target.value; drawMockup(); });
+document.getElementById('mockupBackdrop').addEventListener('change', (e) => { mockupBackdrop = e.target.value; drawMockup(); });
+document.getElementById('mockupPose').addEventListener('change', (e) => { mockupPose = e.target.value; drawMockup(); });
 document.getElementById('btnMockupDownload').addEventListener('click', () => {
   downloadCanvasPng(mockupCanvas, `gradii-${mockupStudio}-${mockupDevice}-mockup.png`);
   showToast('Mockup PNG downloaded');

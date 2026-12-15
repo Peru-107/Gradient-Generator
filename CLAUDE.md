@@ -304,3 +304,28 @@ once broke the whole Outline theme.
   nothing in a fixed-height scroller (a scroll container's automatic
   minimum size is 0). Use `grid-auto-rows: max-content`, and clip inside
   the card instead of on it.
+
+### Glass/Console shell, tool tabs, new effects, devices
+
+- Glass (`data-theme="glass"`) is the default look, Console the second.
+  Glass panes take their color from `#glassAmbient` (a tiny blurred
+  copy of the current artwork) through `--amb-1/--amb-2`. Real
+  refraction (`backdrop-filter: url(#…)`) is Chromium-only, so it's
+  gated on `GLASS_CAN_REFRACT`. Never on `@supports`, which lies in
+  Safari.
+- Studio controls are split into tool tabs (`TOOL_TABS`,
+  `buildToolTabs`, `setTool`). A card belongs to a tab via `data-tool`,
+  and hidden cards use `.tool-off`.
+- The GPU post shader samples through `src()`. The chain is: film
+  weave → distort (`warpUV`) → blur taps → `srcSheet` (glass sheet) →
+  `srcBase` (waves + chromatic). Bloom is added after that, and film
+  dust/scratches at the very end. Loop counts are constant (GLSL ES 1.0).
+- ASCII lives in the Stylize chip (labelled "ASCII & stylize"). The
+  shader's invert/contrast math is mirrored in `fxAsciiGrid` so that
+  Copy/Save .txt matches what's on screen.
+- Ideas categories come from `ideaTags()` (worked out from the style,
+  effects and background lightness), not from hand tags. Saved looks
+  are stored in `gradii_idea_faves`.
+- Device frames come from one place: `DEVICE_KINDS`, `deviceFit`,
+  `deviceScreen` and `deviceDraw`. Both the mockup and Design use them.
+  Add a new device there, not inline.

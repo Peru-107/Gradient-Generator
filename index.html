@@ -824,10 +824,19 @@
       <strong>Show it on a device</strong>
       <button id="btnCloseMockup" class="icon-btn" aria-label="Close">✕</button>
     </div>
-    <div class="segmented mockup-seg" id="mockupDeviceSeg" role="radiogroup" aria-label="Device">
-      <button class="seg-btn active" data-device="phone" role="radio" aria-checked="true">Phone</button>
-      <button class="seg-btn" data-device="tablet" role="radio" aria-checked="false">Tablet</button>
-      <button class="seg-btn" data-device="laptop" role="radio" aria-checked="false">Laptop</button>
+        <div class="mockup-opts">
+      <label class="mockup-opt"><span class="wp-save-label">Device</span>
+        <select id="mockupDevice" class="select">
+          <option value="iphone">iPhone</option><option value="android">Android phone</option><option value="ipad">iPad</option><option value="laptop">Laptop</option><option value="monitor">Desktop monitor</option><option value="browser">Browser window</option><option value="watch">Watch</option>
+        </select></label>
+      <label class="mockup-opt"><span class="wp-save-label">Backdrop</span>
+        <select id="mockupBackdrop" class="select">
+          <option value="soft">Soft light</option><option value="dark">Dark studio</option><option value="design">Your design, blurred</option><option value="white">Plain white</option>
+        </select></label>
+      <label class="mockup-opt"><span class="wp-save-label">Angle</span>
+        <select id="mockupPose" class="select">
+          <option value="straight">Straight on</option><option value="tilt">Tilted</option><option value="pair">A pair</option>
+        </select></label>
     </div>
     <canvas id="mockupCanvas" class="mockup-canvas" width="1600" height="1200"></canvas>
     <div class="projects-save-row">
@@ -899,6 +908,10 @@
       <p class="ideas-sub">Finished looks. Tap one, then make it yours.</p>
       <button id="btnCloseIdeas" class="btn btn-sm compose-close" aria-label="Close">✕</button>
     </header>
+    <div class="ideas-search-row">
+      <input type="search" id="ideasSearch" class="text-input ideas-search" placeholder="Search looks — glass, ascii, sunset, calm…" aria-label="Search looks" autocomplete="off" enterkeyhint="search">
+      <span class="ideas-count" id="ideasCount" aria-live="polite"></span>
+    </div>
     <div class="ideas-filters tag-filter" id="ideasFilters" role="toolbar" aria-label="Filter ideas"></div>
     <div class="ideas-grid" id="ideasGrid"></div>
   </div>
@@ -934,11 +947,30 @@
               <option value="waitlist">Waitlist</option>
             </select>
           </div>
+          <div class="compose-goal-row" data-compose-ctakind>
+            <span class="wp-save-label">Action</span>
+            <select id="composeCta" class="select" aria-label="Call to action">
+              <option value="button">Button</option>
+              <option value="email">Email sign-up</option>
+              <option value="badges">App store badges</option>
+              <option value="pricing">Pricing card</option>
+              <option value="popup">Pop-up card</option>
+            </select>
+          </div>
+          <div class="compose-screens" data-compose-screens hidden>
+            <span class="wp-save-label">Screen</span>
+            <div class="segmented" id="composeScreens" role="group" aria-label="Which screenshot">
+              <button class="seg-btn" data-screen="0">1</button><button class="seg-btn" data-screen="1">2</button><button class="seg-btn" data-screen="2">3</button><button class="seg-btn" data-screen="3">4</button>
+            </div>
+          </div>
           <label class="compose-field"><span>Small label</span><input id="composeEyebrow" class="text-input" maxlength="40"></label>
           <label class="compose-field"><span>Headline</span><textarea id="composeHeadline" class="text-input" rows="2" maxlength="90"></textarea></label>
           <label class="compose-field"><span>Supporting line</span><textarea id="composeSub" class="text-input" rows="2" maxlength="160"></textarea></label>
           <label class="compose-field" data-compose-cta><span>Button</span><input id="composeButton" class="text-input" maxlength="32"></label>
           <label class="compose-field" data-compose-cta><span>Second link</span><input id="composeLink" class="text-input" maxlength="32" placeholder="optional"></label>
+          <label class="compose-field" data-compose-pricing hidden><span>Price</span><input id="composePrice" class="text-input" maxlength="16"></label>
+          <label class="compose-field" data-compose-pricing hidden><span>Price note</span><input id="composePriceNote" class="text-input" maxlength="24" placeholder="per month, one time…"></label>
+          <label class="compose-field" data-compose-pricing hidden><span>What’s included — one per line</span><textarea id="composeFeatures" class="text-input" rows="3" maxlength="200"></textarea></label>
           <ul class="compose-checks" id="composeChecks" aria-label="Call-to-action checklist"></ul>
         </section>
         <section class="control-card">
@@ -951,10 +983,23 @@
             </div>
           </div>
           <div class="wp-field" data-compose-layout><span class="wp-save-label">Layout</span>
-            <div class="segmented" id="composeLayout" role="group" aria-label="Layout">
-              <button class="seg-btn" data-layout="center">Centered</button>
-              <button class="seg-btn" data-layout="left">Left</button>
-            </div>
+            <select id="composeLayout" class="select" aria-label="Layout">
+              <option value="center">Centered</option>
+              <option value="left">Left aligned</option>
+              <option value="split">Words + device</option>
+              <option value="device">Device below</option>
+              <option value="bigtype">Big type</option>
+            </select>
+          </div>
+          <div class="wp-field" data-compose-device hidden><span class="wp-save-label">Device</span>
+            <select id="composeDevice" class="select" aria-label="Device">
+              <option value="iphone">iPhone</option><option value="android">Android phone</option><option value="ipad">iPad</option><option value="laptop">Laptop</option><option value="monitor">Desktop monitor</option><option value="browser">Browser window</option><option value="watch">Watch</option>
+            </select>
+          </div>
+          <div class="wp-field" data-compose-pose hidden><span class="wp-save-label">Phone</span>
+            <select id="composeAppPose" class="select" aria-label="Phone placement">
+              <option value="bleed">Rising from the bottom</option><option value="whole">Whole phone</option><option value="tilt">Tilted</option><option value="two">Two phones</option>
+            </select>
           </div>
           <div class="wp-field"><span class="wp-save-label">Font</span>
             <select id="composeFont" class="select">
@@ -975,6 +1020,7 @@
         <div class="compose-export">
           <button id="btnComposePng" class="btn btn-primary">⬇ Save PNG</button>
           <button id="btnComposeHtml" class="btn">&lt;/&gt; Copy HTML</button>
+          <button id="btnComposeSet" class="btn" hidden>⬇ All 4 screens</button>
         </div>
       </div>
     </div>
