@@ -171,14 +171,11 @@ Chosen from an interactive preview of four directions; all four shipped as theme
 104. ✅ **Done** — **Save to Photos on iPhone/iPad**: images and videos open the Share sheet ("Save Image"/"Save Video" go to Photos, not Files); after a long video render a "Save to Photos" button appears.
 105. ✅ **Fixed** — the wallpaper preview canvas could stay at the browser's 300×150 default and be stretched; it now follows its displayed size.
 
-### Next, from the same teardown (not built yet)
-- **Code export** (Murmur): copy a live background as an HTML/CSS snippet or a React component.
-- **Hero / CTA builder** (Supahero, CTA.gallery): put a headline, sub-line and button over any gradient or wallpaper, with CTA copy tips built in; export PNG or HTML.
-- **App Store screenshot maker** (ScreensDesign): device frame + caption on your gradient, at the exact App Store sizes.
-- **More Pryzm-style layers**: patterns (plaid, grid), light (god rays, spotlight), particles (snow, confetti, dust), wave displace.
-- **Cursor / touch reactions** on the live preview (Murmur): ripple, lens, swirl, repel.
-- **Text overlay** on wallpapers.
-- **Inspiration gallery** of ready-made looks across all studios.
+106. ✅ **Done** — **Code export** (Murmur): Wallpaper › "Get code" gives the live background as an HTML snippet or a React component (WebGL, no dependencies, respects reduced motion, CSS fallback), or a CSS gradient for non-Signature styles.
+107. ✅ **Done** — **Design** (Supahero + CTA.gallery + ScreensDesign): headline, supporting line, button and link over any gradient, mesh or wallpaper. Templates: website hero, phone hero, CTA banner, App Store screenshot (device frame + caption + your screenshot), social post, story, link preview. ✨ Suggest writes copy for the goal (sign-ups, app, sales, newsletter, waitlist); a live checklist checks the button (action verb, ≤ 5 words, not generic, 4.5:1 contrast), headline length and risk-reducers. Save PNG at exact size or copy the hero as HTML.
+108. ✅ **Done** — **Pryzm-style layers** in Effects, now grouped Light / Surface / Look / Add: god rays and spotlight, particles (snow, dust, confetti, embers), patterns (grid, dots, diagonal, checker, plaid), wave displacement, and a **text overlay** with four fonts and auto contrast.
+109. ✅ **Done** — **Touch reactions** on the live preview: lens, swirl, spotlight, water (GPU). Preview only, never in exports.
+110. ✅ **Done** — **Ideas**: a full-screen gallery of 26 finished looks plus the classic packs, filtered by Live / Calm / Bold / Glass / Retro / For websites. One tap applies the whole look; "Make a hero" goes straight into Design. Pro looks preview for everyone and open the paywall when tapped.
 
 ## The big one
 

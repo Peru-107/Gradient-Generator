@@ -114,6 +114,7 @@
                 <option value="1080x1080">⭐ Square (1080×1080)</option>
               </select>
               <button id="btnDownloadPng" class="btn">⬇ PNG</button>
+              <button class="btn" data-compose-from="gradient">✎ Design with it</button>
               <button id="btnCopyGradientImage" class="btn btn-sm" title="Copy image to clipboard">📋 Copy Image</button>
               <div class="dropdown">
                 <button id="btnExportGradient" class="btn">⬇ More ▾</button>
@@ -323,6 +324,7 @@
               <button id="btnDownloadMeshPng" class="btn">⬇ PNG</button>
               <button id="btnCopyMeshImage" class="btn btn-sm" title="Copy image to clipboard">📋 Copy Image</button>
               <button id="btnPromoteMeshToWallpaper" class="btn">🖼 Send to Wallpaper</button>
+              <button class="btn" data-compose-from="mesh">✎ Design with it</button>
             </div>
             <pre id="meshCssOutput" class="css-output" title="Click to copy"></pre>
           </div>
@@ -469,6 +471,11 @@
                 </div>
                 <button id="btnExportWallpaperVideo" class="btn">🎬 Save video</button>
               </div>
+              <div class="wp-save-row">
+                <span class="wp-save-label">Website</span>
+                <button id="btnWallpaperCode" class="btn">&lt;/&gt; Get code</button>
+                <button class="btn" data-compose-from="wallpaper">✎ Hero, ad or App Store shot</button>
+              </div>
               <p class="hint wp-save-hint wp-sentence" id="wallpaperSaveSentence" aria-live="polite">Full resolution, 60 fps, loops seamlessly.</p>
             </div>
           </div>
@@ -476,7 +483,7 @@
 
         <div class="controls-col">
           <div class="control-card">
-            <div class="control-label-row"><label class="control-label">Style</label><span class="control-value" id="wallpaperStyleName"></span></div>
+            <div class="control-label-row"><label class="control-label">Style</label><span class="control-value" id="wallpaperStyleName"></span><button class="btn btn-sm wp-ideas-btn" data-open-ideas>✦ Ideas</button></div>
             <div class="wp-cats" id="wallpaperStyleCats" role="toolbar" aria-label="Style categories"></div>
             <div class="wp-style-grid" id="wallpaperStyleGrid"></div>
           </div>
@@ -566,7 +573,17 @@
 
           <div class="control-card">
             <label class="control-label">Touch &amp; motion</label>
-            <p class="hint">Works in the preview and full screen.</p>
+            <p class="hint">Works in the preview and full screen. Not saved into exports.</p>
+            <div class="wp-field">
+              <span class="wp-save-label">Touch effect</span>
+              <select id="wallpaperTouchFx" class="select" aria-label="Touch effect">
+                <option value="lens">Liquid lens</option>
+                <option value="swirl">Swirl</option>
+                <option value="spot">Spotlight</option>
+                <option value="water">Water rings</option>
+                <option value="off">Off</option>
+              </select>
+            </div>
             <label class="control-label-row wp-toggle"><span>Tap for ripples</span>
               <label class="oklch-switch"><input type="checkbox" id="wallpaperTapRipple" checked><span></span></label>
             </label>
@@ -842,6 +859,113 @@
     <div id="proUnlockedView" hidden>
       <h2 class="pro-title">⭐ Gradii Pro — Unlocked</h2>
       <p class="hint">Thanks for supporting Gradii. Watermark-free exports, every resolution, Aurora Bento, and unlimited saved palettes are all yours.</p>
+    </div>
+  </div>
+</div>
+
+<div id="ideasOverlay" class="fullscreen-overlay ideas-overlay" role="dialog" aria-modal="true" aria-labelledby="ideasTitle">
+  <div class="ideas">
+    <header class="compose-bar">
+      <h2 id="ideasTitle">Ideas</h2>
+      <p class="ideas-sub">Finished looks. Tap one, then make it yours.</p>
+      <button id="btnCloseIdeas" class="btn btn-sm compose-close" aria-label="Close">✕</button>
+    </header>
+    <div class="ideas-filters tag-filter" id="ideasFilters" role="toolbar" aria-label="Filter ideas"></div>
+    <div class="ideas-grid" id="ideasGrid"></div>
+  </div>
+</div>
+
+<div id="composeOverlay" class="fullscreen-overlay compose-overlay" role="dialog" aria-modal="true" aria-labelledby="composeTitle">
+  <div class="compose">
+    <header class="compose-bar">
+      <h2 id="composeTitle">Design</h2>
+      <select id="composeTemplate" class="select" aria-label="What are you making">
+        <option value="hero">Website hero · 1440×900</option>
+        <option value="mhero">Phone hero · 1170×2532</option>
+        <option value="banner">Call-to-action banner · 1600×600</option>
+        <option value="appstore">App Store screenshot · 1290×2796</option>
+        <option value="post">Social post · 1080×1350</option>
+        <option value="story">Story · 1080×1920</option>
+        <option value="og">Link preview · 1200×630</option>
+      </select>
+      <button id="btnCloseCompose" class="btn btn-sm compose-close" aria-label="Close">✕</button>
+    </header>
+    <div class="compose-body">
+      <div class="compose-stage"><canvas id="composeCanvas" aria-label="Design preview"></canvas></div>
+      <div class="compose-panel">
+        <section class="control-card">
+          <div class="control-label-row"><label class="control-label">Words</label><button id="btnComposeSuggest" class="btn btn-sm">✨ Suggest</button></div>
+          <div class="compose-goal-row">
+            <span class="wp-save-label">Goal</span>
+            <select id="composeGoal" class="select" aria-label="Goal">
+              <option value="signup">Sign-ups</option>
+              <option value="app">App downloads</option>
+              <option value="buy">Sales</option>
+              <option value="newsletter">Newsletter</option>
+              <option value="waitlist">Waitlist</option>
+            </select>
+          </div>
+          <label class="compose-field"><span>Small label</span><input id="composeEyebrow" class="text-input" maxlength="40"></label>
+          <label class="compose-field"><span>Headline</span><textarea id="composeHeadline" class="text-input" rows="2" maxlength="90"></textarea></label>
+          <label class="compose-field"><span>Supporting line</span><textarea id="composeSub" class="text-input" rows="2" maxlength="160"></textarea></label>
+          <label class="compose-field" data-compose-cta><span>Button</span><input id="composeButton" class="text-input" maxlength="32"></label>
+          <label class="compose-field" data-compose-cta><span>Second link</span><input id="composeLink" class="text-input" maxlength="32" placeholder="optional"></label>
+          <ul class="compose-checks" id="composeChecks" aria-label="Call-to-action checklist"></ul>
+        </section>
+        <section class="control-card">
+          <label class="control-label">Look</label>
+          <div class="wp-field"><span class="wp-save-label">Background</span>
+            <div class="segmented" id="composeSource" role="group" aria-label="Background">
+              <button class="seg-btn" data-src="gradient">Gradient</button>
+              <button class="seg-btn" data-src="mesh">Mesh</button>
+              <button class="seg-btn" data-src="wallpaper">Wallpaper</button>
+            </div>
+          </div>
+          <div class="wp-field" data-compose-layout><span class="wp-save-label">Layout</span>
+            <div class="segmented" id="composeLayout" role="group" aria-label="Layout">
+              <button class="seg-btn" data-layout="center">Centered</button>
+              <button class="seg-btn" data-layout="left">Left</button>
+            </div>
+          </div>
+          <div class="wp-field"><span class="wp-save-label">Font</span>
+            <select id="composeFont" class="select">
+              <option value="sans">Clean</option><option value="display">Bold display</option><option value="serif">Elegant serif</option><option value="mono">Typewriter</option>
+            </select>
+          </div>
+          <div class="wp-field" data-compose-cta><span class="wp-save-label">Button</span>
+            <select id="composeBtnStyle" class="select">
+              <option value="solid">Solid</option><option value="pill">Pill</option><option value="glass">Glass</option><option value="outline">Outline</option>
+            </select>
+          </div>
+          <div class="wp-param"><label class="control-label-row wp-param-label" for="composeScrim"><span>Shade behind text</span><span class="control-value" id="composeScrimVal">35</span></label>
+            <input type="range" id="composeScrim" class="slider" min="0" max="80" value="35"></div>
+          <div class="wp-field" data-compose-shot hidden><span class="wp-save-label">Screenshot</span>
+            <button id="btnComposeShot" class="btn btn-sm">🖼 Add your app screenshot</button>
+          </div>
+        </section>
+        <div class="compose-export">
+          <button id="btnComposePng" class="btn btn-primary">⬇ Save PNG</button>
+          <button id="btnComposeHtml" class="btn">&lt;/&gt; Copy HTML</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="codeOverlay" class="fullscreen-overlay pro-overlay code-overlay" role="dialog" aria-modal="true" aria-labelledby="codeTitle">
+  <button id="btnCloseCode" class="fullscreen-close" aria-label="Close">✕</button>
+  <div class="code-modal">
+    <h2 class="pro-title" id="codeTitle">Use it on your website</h2>
+    <div class="segmented code-kinds" role="group" aria-label="Code format">
+      <button class="seg-btn" data-code-kind="html">HTML</button>
+      <button class="seg-btn" data-code-kind="react">React</button>
+      <button class="seg-btn" data-code-kind="css">CSS</button>
+    </div>
+    <p class="hint" id="codeNote"></p>
+    <pre class="code-output"><code id="codeOutput"></code></pre>
+    <div class="code-actions">
+      <button id="btnCodeCopy" class="btn btn-primary">📋 Copy code</button>
+      <button id="btnCodeDownload" class="btn">⬇ Download file</button>
     </div>
   </div>
 </div>

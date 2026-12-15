@@ -3529,6 +3529,244 @@ function wpTexture(ctx, w, h, t, kind, amount) {
   ctx.restore();
 }
 
+/* ---- Light: god rays from above, or a drifting spotlight ----
+   Rays are drawn into a small buffer and scaled up, which softens them
+   without ctx.filter (ignored by Safari). Light backgrounds use soft-light
+   so the beams tint instead of washing the image out to white. */
+function wpLightRays(ctx, w, h, t, kind, amount, angle, colors) {
+  if (kind === 'spot') {
+    const m = Math.max(w, h);
+    const x = w * (0.5 + 0.28 * Math.sin(t * 0.21)), y = h * (0.42 + 0.2 * Math.cos(t * 0.17));
+    const g = ctx.createRadialGradient(x, y, m * 0.04, x, y, m * (0.32 + 0.25 * (1 - amount)));
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    const lightBg = colors && wpIsLightHex(colors[0]);
+    g.addColorStop(1, `rgba(0,0,0,${lightBg ? 0.12 + 0.25 * amount : 0.35 + 0.5 * amount})`);
+    ctx.save();
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = 'soft-light';
+    const hl = ctx.createRadialGradient(x, y, 0, x, y, m * 0.3);
+    hl.addColorStop(0, `rgba(255,255,255,${0.55 * amount})`);
+    hl.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = hl;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+    return;
+  }
+  const sw = Math.max(8, Math.round(w / 4)), sh = Math.max(8, Math.round(h / 4));
+  const buf = wpBuf('fx:rays', sw, sh);
+  const b = buf.getContext('2d');
+  b.globalCompositeOperation = 'source-over';
+  b.clearRect(0, 0, sw, sh);
+  const sx = sw * (0.15 + 0.7 * angle), sy = -sh * 0.12;
+  const len = Math.hypot(sw, sh) * 1.25;
+  /* warm-white light, nudged a quarter of the way toward the palette */
+  const fgc = colors && colors.length > 1 ? hexToRgb(wpFg(colors)[wpFg(colors).length - 1]) : { r: 255, g: 255, b: 255 };
+  const tint = '#' + [fgc.r, fgc.g, fgc.b].map(v => Math.round(255 + (v - 255) * 0.25).toString(16).padStart(2, '0')).join('');
+  const n = 9;
+  for (let i = 0; i < n; i++) {
+    const base = Math.PI / 2 + (i / (n - 1) - 0.5) * 1.25 + (0.5 - angle) * 0.5;
+    const a = base + 0.05 * Math.sin(t * (0.18 + i * 0.03) + i * 1.7);
+    const spread = 0.025 + 0.035 * Math.abs(Math.sin(i * 2.3 + 0.4));
+    const strength = (0.35 + 0.65 * Math.abs(Math.sin(t * 0.25 + i * 1.3))) * (0.45 + 0.55 * amount);
+    /* three nested wedges = a beam with a soft edge instead of a hard one */
+    [[1, 0.4], [1.9, 0.22], [3, 0.12]].forEach(([wide, k]) => {
+      const g = b.createRadialGradient(sx, sy, 0, sx, sy, len);
+      g.addColorStop(0, wpHexToRgba(tint, k * strength));
+      g.addColorStop(0.5, wpHexToRgba(tint, k * 0.35 * strength));
+      g.addColorStop(1, wpHexToRgba(tint, 0));
+      b.fillStyle = g;
+      b.beginPath();
+      b.moveTo(sx, sy);
+      b.lineTo(sx + Math.cos(a - spread * wide) * len, sy + Math.sin(a - spread * wide) * len);
+      b.lineTo(sx + Math.cos(a + spread * wide) * len, sy + Math.sin(a + spread * wide) * len);
+      b.closePath();
+      b.fill();
+    });
+  }
+  ctx.save();
+  const soft = wpBlurred('fx:raysblur', buf, sw, sh, 0.03);
+  ctx.globalAlpha = Math.min(1, 0.35 + 0.65 * amount);
+  if (colors && wpIsLightHex(colors[0])) {
+    /* on light grounds additive light vanishes; overlay twice lifts the
+       colored areas into visible beams instead */
+    ctx.globalCompositeOperation = 'overlay';
+    ctx.drawImage(soft, 0, 0, w, h);
+    ctx.drawImage(soft, 0, 0, w, h);
+  } else {
+    ctx.globalCompositeOperation = 'screen';
+    ctx.drawImage(soft, 0, 0, w, h);
+  }
+  ctx.restore();
+}
+
+/* ---- Particles: snow, dust motes, confetti, embers ----
+   Each particle is a pure function of (seed, index, t), so any frame of
+   the live video can be redrawn exactly. */
+function wpParticles(ctx, w, h, t, kind, amount, size, env) {
+  const rnd = wpHashFn(((env && env.seed) || 'p') + ':' + kind);
+  const n = Math.round(10 + amount * (kind === 'confetti' ? 90 : 160));
+  const m = Math.min(w, h);
+  const pal = wpFg((env && env.colors) || ['#000', '#ff6b9d', '#6d5dfc', '#ffd166']);
+  ctx.save();
+  for (let i = 0; i < n; i++) {
+    const r1 = rnd(i * 7 + 1), r2 = rnd(i * 7 + 2), r3 = rnd(i * 7 + 3), r4 = rnd(i * 7 + 4);
+    const depth = 0.35 + 0.65 * r3;
+    const s = m * (0.003 + 0.012 * size) * (0.5 + depth);
+    if (kind === 'snow') {
+      const y = ((r2 + t * 0.045 * depth) % 1) * (h + 4 * s) - 2 * s;
+      const x = r1 * w + Math.sin(t * 0.6 * depth + r4 * 6.28) * m * 0.03;
+      ctx.globalAlpha = 0.45 + 0.5 * depth;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, s * 1.6);
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(0.45, 'rgba(255,255,255,0.85)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x - s * 2, y - s * 2, s * 4, s * 4);
+    } else if (kind === 'dust') {
+      const x = (r1 + 0.02 * Math.sin(t * 0.13 + r4 * 6.28)) * w;
+      const y = ((r2 - t * 0.006 * depth) % 1 + 1) % 1 * h;
+      const tw = 0.3 + 0.7 * Math.abs(Math.sin(t * (0.5 + r4) + r1 * 9));
+      const lightBg = env && env.colors && wpIsLightHex(env.colors[0]);
+      ctx.globalCompositeOperation = lightBg ? 'multiply' : 'screen';
+      ctx.globalAlpha = (lightBg ? 0.35 : 0.6) * tw * depth;
+      ctx.fillStyle = lightBg ? '#8a7350' : '#fff6e0';
+      ctx.beginPath();
+      ctx.arc(x, y, s * 0.75, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (kind === 'embers') {
+      const y = h - ((r2 + t * 0.05 * depth) % 1) * (h + 4 * s) + 2 * s;
+      const x = r1 * w + Math.sin(t * 0.9 * depth + r4 * 6.28) * m * 0.04;
+      const life = ((r2 + t * 0.05 * depth) % 1);
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = Math.max(0, 1 - life) * (0.5 + 0.5 * depth);
+      const g = ctx.createRadialGradient(x, y, 0, x, y, s * 2.2);
+      g.addColorStop(0, 'rgba(255,230,160,1)');
+      g.addColorStop(0.3, 'rgba(255,140,40,0.8)');
+      g.addColorStop(1, 'rgba(255,60,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x - s * 2.5, y - s * 2.5, s * 5, s * 5);
+    } else {
+      const y = ((r2 + t * 0.06 * depth) % 1) * (h + 8 * s) - 4 * s;
+      const x = r1 * w + Math.sin(t * 0.8 + r4 * 6.28) * m * 0.025;
+      const spin = t * (1.5 + 3 * r4) + r1 * 6.28;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 0.95;
+      ctx.fillStyle = pal[i % pal.length];
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(spin * 0.6);
+      ctx.scale(1, Math.cos(spin));
+      ctx.fillRect(-s * 1.3, -s * 0.7, s * 2.6, s * 1.4);
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+
+/* ---- Pattern overlays: grid, dots, plaid, diagonal lines, checker ---- */
+function wpPatternOverlay(ctx, w, h, kind, amount, size, colors) {
+  const m = Math.min(w, h);
+  const cell = Math.max(6, Math.round(m * (0.025 + 0.09 * size)));
+  const light = colors && wpIsLightHex(colors[0]);
+  const ink = light ? '0,0,0' : '255,255,255';
+  const tile = wpBuf('fx:pat:' + kind, cell * 2, cell * 2);
+  const c = tile.getContext('2d');
+  c.globalCompositeOperation = 'source-over';
+  c.clearRect(0, 0, cell * 2, cell * 2);
+  const lw = Math.max(1, cell * 0.04);
+  c.strokeStyle = c.fillStyle = `rgba(${ink},1)`;
+  c.lineWidth = lw;
+  if (kind === 'grid') {
+    c.beginPath();
+    [0, cell].forEach(p => { c.moveTo(p + lw / 2, 0); c.lineTo(p + lw / 2, cell * 2); c.moveTo(0, p + lw / 2); c.lineTo(cell * 2, p + lw / 2); });
+    c.stroke();
+  } else if (kind === 'dots') {
+    [[0.5, 0.5], [1.5, 1.5], [1.5, 0.5], [0.5, 1.5]].forEach(([x, y]) => { c.beginPath(); c.arc(x * cell, y * cell, cell * 0.1, 0, Math.PI * 2); c.fill(); });
+  } else if (kind === 'diagonal') {
+    c.lineWidth = cell * 0.12;
+    c.beginPath();
+    for (let k = -2; k <= 2; k++) { c.moveTo(k * cell, cell * 2); c.lineTo(k * cell + cell * 2, 0); }
+    c.stroke();
+  } else if (kind === 'checker') {
+    c.globalAlpha = 0.6;
+    c.fillRect(0, 0, cell, cell);
+    c.fillRect(cell, cell, cell, cell);
+  } else if (kind === 'plaid') {
+    const a = (colors && wpFg(colors)) || ['#ffffff'];
+    c.globalAlpha = 0.55;
+    c.fillStyle = wpHexToRgba(a[0], 1);
+    c.fillRect(0, cell * 0.3, cell * 2, cell * 0.5);
+    c.fillRect(cell * 0.3, 0, cell * 0.5, cell * 2);
+    c.fillStyle = wpHexToRgba(a[1 % a.length], 1);
+    c.globalAlpha = 0.45;
+    c.fillRect(0, cell * 1.35, cell * 2, cell * 0.18);
+    c.fillRect(cell * 1.35, 0, cell * 0.18, cell * 2);
+    c.globalAlpha = 0.7;
+    c.fillStyle = `rgba(${ink},1)`;
+    c.fillRect(0, cell * 1.05, cell * 2, Math.max(1, cell * 0.04));
+    c.fillRect(cell * 1.05, 0, Math.max(1, cell * 0.04), cell * 2);
+  }
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, 0.06 + amount * (kind === 'plaid' ? 0.75 : 0.4));
+  ctx.globalCompositeOperation = kind === 'plaid' ? (light ? 'multiply' : 'overlay') : (light ? 'multiply' : 'soft-light');
+  if (kind !== 'plaid' && !light) ctx.globalCompositeOperation = 'overlay';
+  ctx.fillStyle = ctx.createPattern(tile, 'repeat');
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+}
+
+/* ---- Text overlay: a headline on the wallpaper (a quote, a name, a date).
+   Color is picked for contrast against what's actually under the text. */
+const WP_TEXT_FONTS = {
+  sans: '700 {s}px "Inter", system-ui, -apple-system, sans-serif',
+  serif: 'italic 400 {s}px "Instrument Serif", "Iowan Old Style", Georgia, serif',
+  mono: '500 {s}px "IBM Plex Mono", ui-monospace, Menlo, monospace',
+  display: '800 {s}px "Bricolage Grotesque", "Archivo", system-ui, sans-serif',
+};
+const WP_TEXT_FONT_THEMES = { serif: 'specsheet', mono: 'darkroom', display: 'prism' };
+function wpTextOverlay(ctx, w, h, fx) {
+  const text = String(fx.text || '').trim();
+  if (!text) return;
+  if (WP_TEXT_FONT_THEMES[fx.textFont]) ensureThemeFonts(WP_TEXT_FONT_THEMES[fx.textFont]);
+  const m = Math.min(w, h);
+  const size = Math.round(m * (0.04 + 0.14 * (fx.textSize ?? 0.4)));
+  const font = (WP_TEXT_FONTS[fx.textFont] || WP_TEXT_FONTS.sans).replace('{s}', size);
+  ctx.save();
+  ctx.font = font;
+  /* wrap to ~82% of the width */
+  const maxW = w * 0.82;
+  const lines = [];
+  text.split(/\n/).forEach(par => {
+    let line = '';
+    par.split(/\s+/).forEach(word => {
+      const tryLine = line ? line + ' ' + word : word;
+      if (ctx.measureText(tryLine).width > maxW && line) { lines.push(line); line = word; } else line = tryLine;
+    });
+    lines.push(line);
+  });
+  const lh = size * 1.12;
+  const blockH = lines.length * lh;
+  const pos = fx.textPos || 'center';
+  const cy = pos === 'top' ? h * 0.2 + blockH / 2 : pos === 'bottom' ? h * 0.8 - blockH / 2 : h / 2;
+  /* sample the area behind the text (1 pixel average) for contrast */
+  let light = false;
+  try {
+    const s1 = wpBuf('fx:textsample', 1, 1).getContext('2d', { willReadFrequently: true });
+    s1.drawImage(ctx.canvas, w * 0.1, Math.max(0, cy - blockH / 2), w * 0.8, Math.max(1, Math.min(blockH, h)), 0, 0, 1, 1);
+    const d = s1.getImageData(0, 0, 1, 1).data;
+    light = relLuminance(d[0], d[1], d[2]) > 0.4;
+  } catch (e) { /* keep white */ }
+  const color = fx.textColor === 'light' ? '#ffffff' : fx.textColor === 'dark' ? '#111111' : (light ? '#111111' : '#ffffff');
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = color === '#ffffff' ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.25)';
+  ctx.shadowBlur = size * 0.25;
+  lines.forEach((ln, i) => ctx.fillText(ln, w / 2, cy - blockH / 2 + lh * (i + 0.5)));
+  ctx.restore();
+}
+
 /* Effect settings, shared by the Gradient, Mesh and Wallpaper studios.
    0–1 amounts; object counts for glass/bokeh/sparkles come from them. */
 const WP_FX_DEFAULT = {
@@ -3540,6 +3778,11 @@ const WP_FX_DEFAULT = {
   duotone: null,
   tone: false, toneHue: 0.5, toneSat: 0.5, toneContrast: 0.5, toneBright: 0.5, posterize: 0,
   chroma: 0, stylize: 'none', stylizeSize: 0.4, asciiInk: 'original',
+  light: 'none', lightAmount: 0.6, lightAngle: 0.5,
+  particles: 'none', particleAmount: 0.4, particleSize: 0.4,
+  pattern: 'none', patternAmount: 0.4, patternSize: 0.3,
+  waves: 0, wavesSize: 0.4,
+  text: '', textFont: 'sans', textSize: 0.4, textPos: 'center', textColor: 'auto',
 };
 function wpFxCounts(fx) {
   return {
@@ -3577,14 +3820,18 @@ function wpApplyEffects(ctx, w, h, effects, t, env) {
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
   }
+  if (fx.light && fx.light !== 'none') wpLightRays(ctx, w, h, t || 0, fx.light, fx.lightAmount, fx.lightAngle, e.colors);
   if (fx.leak > 0) wpLightLeak(ctx, w, h, t || 0, fx.leak);
   if (fx.bokeh > 0) wpBokeh(ctx, w, h, t || 0, wpObjects(e, 'bokeh', counts.bokeh, fx.bokehSize), e.colors, 1);
   if (fx.sparkles > 0) wpSparkles(ctx, w, h, t || 0, wpObjects(e, 'sparkle', counts.sparkle, fx.sparkleSize), 1);
   if (fx.flare > 0) wpLensFlare(ctx, w, h, t || 0, fx.flare);
+  if (fx.pattern && fx.pattern !== 'none') wpPatternOverlay(ctx, w, h, fx.pattern, fx.patternAmount, fx.patternSize, e.colors);
+  if (fx.particles && fx.particles !== 'none') wpParticles(ctx, w, h, t || 0, fx.particles, fx.particleAmount, fx.particleSize, e);
   wpTexture(ctx, w, h, t || 0, fx.texture, fx.textureAmount);
-  if (wpGLPostActive(fx)) wpGLPost(ctx, w, h, fx);
+  if (wpGLPostActive(fx)) wpGLPost(ctx, w, h, fx, t || 0);
   wpVignette(ctx, w, h, fx.vignette || 0);
   wpGrain(ctx, w, h, fx.grain || 0, t);
+  wpTextOverlay(ctx, w, h, fx);
 }
 
 function wpHexToHsl(hex) { return hexToHsl(hex); }
@@ -3672,7 +3919,8 @@ function studioFxActive(fx) { return wpFxActive(fx); }
 function wpFxActive(fx) {
   if (!fx) return false;
   return (fx.glass && fx.glass !== 'none') || fx.grain > 0 || fx.vignette > 0 || fx.glow > 0 || fx.bokeh > 0 || fx.sparkles > 0
-    || fx.leak > 0 || fx.flare > 0 || fx.rain > 0 || (fx.texture && fx.texture !== 'none') || !!fx.duotone || wpGLPostActive(fx);
+    || fx.leak > 0 || fx.flare > 0 || fx.rain > 0 || (fx.texture && fx.texture !== 'none') || !!fx.duotone || wpGLPostActive(fx)
+    || (fx.light && fx.light !== 'none') || (fx.particles && fx.particles !== 'none') || (fx.pattern && fx.pattern !== 'none') || !!String(fx.text || '').trim();
 }
 function studioFxEnv(studio) {
   const cols = studio === 'gradient' ? gradientState.stops.map(s => s.color) : [meshState.baseColor, ...meshState.points.map(p => p.color)];
@@ -3707,36 +3955,52 @@ function scheduleStudioFx(studio) {
    A row of chips; tapping one turns that effect on with a sensible
    starting value and shows its few controls underneath. Only effects
    that are on take up space — the rest are one chip each. */
+const FX_GROUPS = [['light', 'Light'], ['surface', 'Surface'], ['look', 'Look'], ['add', 'Add']];
 const FX_CHIPS = [
-  { key: 'glass', label: 'Glass', isOn: fx => fx.glass !== 'none', on: fx => { fx.glass = 'frosted'; }, off: fx => { fx.glass = 'none'; },
+  { key: 'glow', group: 'light', label: 'Glow', isOn: fx => fx.glow > 0, on: fx => { fx.glow = 0.35; }, off: fx => { fx.glow = 0; }, controls: [{ prop: 'glow', label: 'Amount', min: 1 }] },
+  { key: 'light', group: 'light', label: 'Light rays', isOn: fx => fx.light && fx.light !== 'none', on: fx => { fx.light = 'rays'; }, off: fx => { fx.light = 'none'; },
+    controls: [
+      { type: 'select', prop: 'light', label: 'Kind', options: [['rays', 'God rays'], ['spot', 'Spotlight']] },
+      { prop: 'lightAmount', label: 'Strength', min: 1 },
+      { prop: 'lightAngle', label: 'Direction', when: fx => fx.light === 'rays' },
+    ] },
+  { key: 'leak', group: 'light', label: 'Light leak', isOn: fx => fx.leak > 0, on: fx => { fx.leak = 0.45; }, off: fx => { fx.leak = 0; },
+    controls: [{ prop: 'leak', label: 'Strength', min: 1 }] },
+  { key: 'flare', group: 'light', label: 'Lens flare', isOn: fx => fx.flare > 0, on: fx => { fx.flare = 0.6; }, off: fx => { fx.flare = 0; },
+    controls: [{ prop: 'flare', label: 'Strength', min: 1 }] },
+  { key: 'bokeh', group: 'light', label: 'Bokeh', isOn: fx => fx.bokeh > 0, on: fx => { fx.bokeh = 0.4; }, off: fx => { fx.bokeh = 0; },
+    controls: [{ prop: 'bokeh', label: 'Quantity', min: 1 }, { prop: 'bokehSize', label: 'Size' }] },
+  { key: 'sparkles', group: 'light', label: 'Sparkles', isOn: fx => fx.sparkles > 0, on: fx => { fx.sparkles = 0.35; }, off: fx => { fx.sparkles = 0; },
+    controls: [{ prop: 'sparkles', label: 'Quantity', min: 1 }, { prop: 'sparkleSize', label: 'Size' }] },
+  { key: 'glass', group: 'surface', label: 'Glass', isOn: fx => fx.glass !== 'none', on: fx => { fx.glass = 'frosted'; }, off: fx => { fx.glass = 'none'; },
     controls: [
       { type: 'select', prop: 'glass', label: 'Kind', options: [['frosted', 'Frosted panes'], ['liquid', 'Bubbles'], ['fluted', 'Fluted glass']] },
       { prop: 'glassCount', label: 'Quantity', when: fx => fx.glass !== 'fluted' },
       { prop: 'glassSize', label: 'Size' },
       { prop: 'glassAmount', label: 'Strength', min: 10 },
     ] },
-  { key: 'bokeh', label: 'Bokeh', isOn: fx => fx.bokeh > 0, on: fx => { fx.bokeh = 0.4; }, off: fx => { fx.bokeh = 0; },
-    controls: [{ prop: 'bokeh', label: 'Quantity', min: 1 }, { prop: 'bokehSize', label: 'Size' }] },
-  { key: 'sparkles', label: 'Sparkles', isOn: fx => fx.sparkles > 0, on: fx => { fx.sparkles = 0.35; }, off: fx => { fx.sparkles = 0; },
-    controls: [{ prop: 'sparkles', label: 'Quantity', min: 1 }, { prop: 'sparkleSize', label: 'Size' }] },
-  { key: 'leak', label: 'Light leak', isOn: fx => fx.leak > 0, on: fx => { fx.leak = 0.45; }, off: fx => { fx.leak = 0; },
-    controls: [{ prop: 'leak', label: 'Strength', min: 1 }] },
-  { key: 'flare', label: 'Lens flare', isOn: fx => fx.flare > 0, on: fx => { fx.flare = 0.6; }, off: fx => { fx.flare = 0; },
-    controls: [{ prop: 'flare', label: 'Strength', min: 1 }] },
-  { key: 'rain', label: 'Rain on glass', isOn: fx => fx.rain > 0, on: fx => { fx.rain = 0.5; }, off: fx => { fx.rain = 0; },
+  { key: 'rain', group: 'surface', label: 'Rain on glass', isOn: fx => fx.rain > 0, on: fx => { fx.rain = 0.5; }, off: fx => { fx.rain = 0; },
     controls: [{ prop: 'rain', label: 'Amount', min: 1 }] },
-  { key: 'texture', label: 'Texture', isOn: fx => fx.texture && fx.texture !== 'none', on: fx => { fx.texture = 'paper'; }, off: fx => { fx.texture = 'none'; },
+  { key: 'waves', group: 'surface', label: 'Waves', isOn: fx => fx.waves > 0, on: fx => { fx.waves = 0.5; }, off: fx => { fx.waves = 0; },
+    controls: [{ prop: 'waves', label: 'Strength', min: 1 }, { prop: 'wavesSize', label: 'Wavelength' }] },
+  { key: 'pattern', group: 'surface', label: 'Pattern', isOn: fx => fx.pattern && fx.pattern !== 'none', on: fx => { fx.pattern = 'grid'; }, off: fx => { fx.pattern = 'none'; },
+    controls: [
+      { type: 'select', prop: 'pattern', label: 'Kind', options: [['grid', 'Grid'], ['dots', 'Dots'], ['diagonal', 'Diagonal lines'], ['checker', 'Checker'], ['plaid', 'Plaid']] },
+      { prop: 'patternAmount', label: 'Strength', min: 1 },
+      { prop: 'patternSize', label: 'Scale' },
+    ] },
+  { key: 'texture', group: 'surface', label: 'Texture', isOn: fx => fx.texture && fx.texture !== 'none', on: fx => { fx.texture = 'paper'; }, off: fx => { fx.texture = 'none'; },
     controls: [
       { type: 'select', prop: 'texture', label: 'Kind', options: [['paper', 'Paper'], ['halftone', 'Halftone'], ['scanlines', 'Scanlines'], ['holo', 'Holographic']] },
       { prop: 'textureAmount', label: 'Strength', min: 1 },
     ] },
-  { key: 'stylize', label: 'Stylize', isOn: fx => fx.stylize && fx.stylize !== 'none', on: fx => { fx.stylize = 'ascii'; }, off: fx => { fx.stylize = 'none'; },
+  { key: 'stylize', group: 'look', label: 'Stylize', isOn: fx => fx.stylize && fx.stylize !== 'none', on: fx => { fx.stylize = 'ascii'; }, off: fx => { fx.stylize = 'none'; },
     controls: [
       { type: 'select', prop: 'stylize', label: 'Look', options: [['ascii', 'ASCII'], ['pixel', 'Pixels'], ['dither', 'Dither'], ['halftone', 'Halftone print']] },
       { prop: 'stylizeSize', label: 'Cell size' },
       { type: 'select', prop: 'asciiInk', label: 'Colors', when: fx => fx.stylize === 'ascii', options: [['original', 'Original'], ['terminal', 'Terminal green'], ['paper', 'Ink on paper']] },
     ] },
-  { key: 'tone', label: 'Tone', isOn: fx => !!fx.tone, on: fx => { fx.tone = true; }, off: fx => { fx.tone = false; fx.posterize = 0; },
+  { key: 'tone', group: 'look', label: 'Tone', isOn: fx => !!fx.tone, on: fx => { fx.tone = true; }, off: fx => { fx.tone = false; fx.posterize = 0; },
     controls: [
       { prop: 'toneBright', label: 'Brightness' },
       { prop: 'toneContrast', label: 'Contrast' },
@@ -3744,13 +4008,26 @@ const FX_CHIPS = [
       { prop: 'toneHue', label: 'Hue shift' },
       { prop: 'posterize', label: 'Posterize' },
     ] },
-  { key: 'chroma', label: 'Chromatic', isOn: fx => fx.chroma > 0, on: fx => { fx.chroma = 0.4; }, off: fx => { fx.chroma = 0; },
+  { key: 'chroma', group: 'look', label: 'Chromatic', isOn: fx => fx.chroma > 0, on: fx => { fx.chroma = 0.4; }, off: fx => { fx.chroma = 0; },
     controls: [{ prop: 'chroma', label: 'Split', min: 1 }] },
-  { key: 'glow', label: 'Glow', isOn: fx => fx.glow > 0, on: fx => { fx.glow = 0.35; }, off: fx => { fx.glow = 0; }, controls: [{ prop: 'glow', label: 'Amount', min: 1 }] },
-  { key: 'grain', label: 'Grain', isOn: fx => fx.grain > 0, on: fx => { fx.grain = 0.2; }, off: fx => { fx.grain = 0; }, controls: [{ prop: 'grain', label: 'Amount', min: 1 }] },
-  { key: 'vignette', label: 'Vignette', isOn: fx => fx.vignette > 0, on: fx => { fx.vignette = 0.35; }, off: fx => { fx.vignette = 0; }, controls: [{ prop: 'vignette', label: 'Amount', min: 1 }] },
-  { key: 'duotone', label: 'Duotone', only: 'wallpaper', isOn: fx => !!fx.duotone, on: fx => { fx.duotone = { shadow: '#160f2e', highlight: '#ff9ecf' }; }, off: fx => { fx.duotone = null; },
+  { key: 'duotone', group: 'look', label: 'Duotone', only: 'wallpaper', isOn: fx => !!fx.duotone, on: fx => { fx.duotone = { shadow: '#160f2e', highlight: '#ff9ecf' }; }, off: fx => { fx.duotone = null; },
     controls: [{ type: 'duotone' }] },
+  { key: 'grain', group: 'look', label: 'Grain', isOn: fx => fx.grain > 0, on: fx => { fx.grain = 0.2; }, off: fx => { fx.grain = 0; }, controls: [{ prop: 'grain', label: 'Amount', min: 1 }] },
+  { key: 'vignette', group: 'look', label: 'Vignette', isOn: fx => fx.vignette > 0, on: fx => { fx.vignette = 0.35; }, off: fx => { fx.vignette = 0; }, controls: [{ prop: 'vignette', label: 'Amount', min: 1 }] },
+  { key: 'particles', group: 'add', label: 'Particles', isOn: fx => fx.particles && fx.particles !== 'none', on: fx => { fx.particles = 'snow'; }, off: fx => { fx.particles = 'none'; },
+    controls: [
+      { type: 'select', prop: 'particles', label: 'Kind', options: [['snow', 'Snow'], ['dust', 'Dust motes'], ['confetti', 'Confetti'], ['embers', 'Embers']] },
+      { prop: 'particleAmount', label: 'Quantity', min: 1 },
+      { prop: 'particleSize', label: 'Size' },
+    ] },
+  { key: 'text', group: 'add', label: 'Text', isOn: fx => fx.text !== '' && fx.text != null, on: fx => { fx.text = 'Stay curious'; }, off: fx => { fx.text = ''; },
+    controls: [
+      { type: 'text', prop: 'text', label: 'Words' },
+      { type: 'select', prop: 'textFont', label: 'Font', options: [['sans', 'Clean'], ['serif', 'Elegant serif'], ['display', 'Bold display'], ['mono', 'Typewriter']] },
+      { type: 'select', prop: 'textPos', label: 'Place', options: [['top', 'Top'], ['center', 'Middle'], ['bottom', 'Bottom']] },
+      { prop: 'textSize', label: 'Size' },
+      { type: 'select', prop: 'textColor', label: 'Color', options: [['auto', 'Auto contrast'], ['light', 'White'], ['dark', 'Black']] },
+    ] },
 ];
 const FX_PANELS = {};
 function fxStateOf(studio) {
@@ -3777,12 +4054,13 @@ function syncFxPanel(studio) {
   const P = `fx-${studio}-`;
   panel.card.innerHTML = `
     <div class="control-label-row"><label class="control-label">Effects</label>${studio === 'wallpaper' ? '<button id="btnRemixWallpaper" class="btn btn-sm">🔀 Surprise</button>' : ''}</div>
-    <div class="fx-chips" role="group" aria-label="Effects">${chips.map(c => `<button type="button" class="fx-chip${c.isOn(fx) ? ' on' : ''}" data-fx-chip="${c.key}" aria-pressed="${c.isOn(fx)}">${c.isOn(fx) ? '✓ ' : '+ '}${c.label}</button>`).join('')}</div>
+    ${FX_GROUPS.map(([g, gl]) => `<div class="fx-chip-group"><span class="fx-chip-group-label">${gl}</span><div class="fx-chips" role="group" aria-label="${gl} effects">${chips.filter(c => c.group === g).map(c => `<button type="button" class="fx-chip${c.isOn(fx) ? ' on' : ''}" data-fx-chip="${c.key}" aria-pressed="${c.isOn(fx)}">${c.isOn(fx) ? '✓ ' : '+ '}${c.label}</button>`).join('')}</div></div>`).join('')}
     <div class="fx-groups">${chips.filter(c => c.isOn(fx)).map(c => `
       <div class="fx-group" data-fx-group="${c.key}">
         <div class="fx-group-head"><span>${c.label}</span><button type="button" class="fx-remove" data-fx-off="${c.key}" aria-label="Turn off ${c.label}" title="Turn off">✕</button></div>
         ${c.controls.filter(ctl => !ctl.when || ctl.when(fx)).map(ctl => {
           if (ctl.type === 'select') return `<div class="wp-field"><span class="wp-save-label">${ctl.label}</span><select class="select" id="${P}${ctl.prop}" data-fx-prop="${ctl.prop}">${ctl.options.map(([v, l]) => `<option value="${v}"${fx[ctl.prop] === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>`;
+          if (ctl.type === 'text') return `<div class="wp-field"><span class="wp-save-label">${ctl.label}</span><input type="text" class="text-input" id="${P}${ctl.prop}" data-fx-text="${ctl.prop}" maxlength="80" value="${String(fx[ctl.prop] || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"></div>`;
           if (ctl.type === 'duotone') return `<div class="duotone-colors"><input type="color" data-duo="shadow" value="${fx.duotone.shadow}" aria-label="Shadow color" title="Shadows"><input type="color" data-duo="highlight" value="${fx.duotone.highlight}" aria-label="Highlight color" title="Highlights"></div>`;
           const v = Math.round((fx[ctl.prop] ?? 0) * 100);
           return `<div class="wp-param"><label class="control-label-row wp-param-label" for="${P}${ctl.prop}"><span>${ctl.label}</span><span class="control-value">${v}</span></label><input type="range" class="slider" id="${P}${ctl.prop}" data-fx-prop="${ctl.prop}" min="${ctl.min ?? 0}" max="100" value="${v}"></div>`;
@@ -3813,6 +4091,10 @@ function syncFxPanel(studio) {
       fxRerender(studio);
     });
   });
+  panel.card.querySelectorAll('[data-fx-text]').forEach(el => el.addEventListener('input', () => {
+    fx[el.dataset.fxText] = el.value;
+    fxRerender(studio);
+  }));
   panel.card.querySelectorAll('[data-duo]').forEach(el => el.addEventListener('input', () => {
     fx.duotone = Object.assign({}, fx.duotone, { [el.dataset.duo]: el.value });
     fxRerender(studio);
@@ -3823,7 +4105,7 @@ function syncFxPanel(studio) {
 function surpriseWallpaperEffects() {
   const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
   const fx = Object.assign({}, WP_FX_DEFAULT, { duotone: null });
-  const pool = ['glass', 'bokeh', 'sparkles', 'leak', 'flare', 'rain', 'texture', 'glow', 'vignette'];
+  const pool = ['glass', 'bokeh', 'sparkles', 'leak', 'flare', 'rain', 'texture', 'glow', 'vignette', 'light', 'particles', 'pattern', 'waves', 'chroma'];
   const n = 1 + Math.floor(Math.random() * 3);
   for (let i = 0; i < n; i++) {
     const k = pick(pool);
@@ -3831,6 +4113,9 @@ function surpriseWallpaperEffects() {
   }
   if (fx.glass !== 'none') fx.glass = pick(['frosted', 'liquid', 'fluted']);
   if (fx.texture !== 'none') fx.texture = pick(['paper', 'halftone', 'scanlines', 'holo']);
+  if (fx.light !== 'none') fx.light = pick(['rays', 'spot']);
+  if (fx.particles !== 'none') fx.particles = pick(['snow', 'dust', 'confetti', 'embers']);
+  if (fx.pattern !== 'none') fx.pattern = pick(['grid', 'dots', 'diagonal', 'plaid']);
   fx.grain = Math.random() < 0.6 ? 0.1 + Math.random() * 0.25 : 0;
   wallpaperState.effects = fx;
   if (wallpaperState.objects) ['fxpane', 'fxdrop', 'bokeh', 'sparkle'].forEach(k => delete wallpaperState.objects[k]);
@@ -4096,7 +4381,14 @@ uniform float u_mode;    // 0 none, 1 pixel, 2 dither, 3 halftone, 4 ascii
 uniform float u_cell;    // cell size in pixels
 uniform float u_glyphN;
 uniform float u_ink;     // ascii colors: 0 original, 1 terminal, 2 paper
+uniform vec2 u_wave;     // displacement amount, wavelength
 vec3 src(vec2 uv){
+  if (u_wave.x > 0.0) {
+    float f = 4.0 + (1.0 - u_wave.y) * 14.0;
+    float a = u_wave.x * 0.02;
+    uv += a * vec2(sin(uv.y * f + u_time * 0.9) + 0.5 * sin(uv.y * f * 2.3 - u_time * 1.3), cos(uv.x * f * 0.8 + u_time * 0.7));
+    uv = clamp(uv, 0.0, 1.0);
+  }
   if (u_chroma <= 0.0) return texture2D(u_tex, uv).rgb;
   vec2 d = (uv - 0.5) * u_chroma * 0.025;
   return vec3(texture2D(u_tex, uv + d).r, texture2D(u_tex, uv).g, texture2D(u_tex, uv - d).b);
@@ -4258,7 +4550,7 @@ function wpGLColors(prog, colors) {
 }
 /* A shader look as a wallpaper style draw function. */
 function wpGLStyle(look) {
-  return function (ctx, w, h, T, C, p, rnd) {
+  const fn = function (ctx, w, h, T, C, p, rnd) {
     const prog = wpGL() && wpGLProgram('look:' + look, WPGL_LOOKS[look]);
     if (!prog) { wpColorField(ctx, w, h, T, C, rnd); return; }
     const gl = WPGL.gl;
@@ -4272,6 +4564,8 @@ function wpGLStyle(look) {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     wpGLBlit(ctx, w, h, W, H, true);
   };
+  fn.look = look;
+  return fn;
 }
 function wpGLGlyphs() {
   const gl = WPGL.gl;
@@ -4301,10 +4595,10 @@ function wpGLGlyphs() {
   return WPGL.glyphTex;
 }
 function wpGLPostActive(fx) {
-  return !!fx && (fx.tone || fx.chroma > 0 || (fx.stylize && fx.stylize !== 'none'));
+  return !!fx && (fx.tone || fx.chroma > 0 || fx.waves > 0 || (fx.stylize && fx.stylize !== 'none'));
 }
 /* Runs the post pass over whatever is on ctx and writes the result back. */
-function wpGLPost(ctx, w, h, fx) {
+function wpGLPost(ctx, w, h, fx, t) {
   const prog = wpGL() && wpGLProgram('post', WPGL_POST);
   if (!prog) return;
   const gl = WPGL.gl, L = prog.locs;
@@ -4334,11 +4628,71 @@ function wpGLPost(ctx, w, h, fx) {
   if (L.u_tone) gl.uniform4f(L.u_tone, tone[0], tone[1], tone[2], tone[3]);
   if (L.u_post) gl.uniform2f(L.u_post, fx.tone && fx.posterize > 0 ? Math.round(2 + fx.posterize * 10) : 0, 0);
   if (L.u_chroma) gl.uniform1f(L.u_chroma, fx.chroma || 0);
+  if (L.u_time) gl.uniform1f(L.u_time, t || 0);
+  if (L.u_wave) gl.uniform2f(L.u_wave, fx.waves || 0, fx.wavesSize ?? 0.4);
   if (L.u_mode) gl.uniform1f(L.u_mode, mode);
   if (L.u_cell) gl.uniform1f(L.u_cell, cell);
   if (L.u_ink) gl.uniform1f(L.u_ink, { original: 0, terminal: 1, paper: 2 }[fx.asciiInk] || 0);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   wpGLBlit(ctx, w, h, W, H, mode === 0 || W !== w);
+}
+
+/* Touch reactions on the live preview (never in exports): the finger or
+   mouse bends the finished frame — a liquid lens, a swirl, a spotlight or
+   water rings. u_m = (x, y, strength) in 0..1 uv, u_mode picks the effect. */
+const WPGL_TOUCH = `
+uniform sampler2D u_tex;
+uniform vec3 u_m;
+uniform float u_mode;
+void main(){
+  vec2 asp = vec2(u_res.x / u_res.y, 1.0);
+  vec2 d = (v_uv - u_m.xy) * asp;
+  float r = length(d);
+  float R = 0.22;
+  float k = u_m.z * smoothstep(R, 0.0, r);
+  vec2 uv = v_uv;
+  vec3 col;
+  if (u_mode < 1.5) {
+    uv = u_m.xy + (v_uv - u_m.xy) * (1.0 - 0.45 * k);
+    col = texture2D(u_tex, clamp(uv, 0.0, 1.0)).rgb;
+    float rim = smoothstep(R * 0.9, R, r) * (1.0 - smoothstep(R, R * 1.08, r)) * u_m.z;
+    col += rim * 0.18 + k * 0.06;
+  } else if (u_mode < 2.5) {
+    float a = 2.6 * k * k;
+    vec2 p = v_uv - u_m.xy;
+    uv = u_m.xy + mat2(cos(a), -sin(a), sin(a), cos(a)) * p;
+    col = texture2D(u_tex, clamp(uv, 0.0, 1.0)).rgb;
+  } else if (u_mode < 3.5) {
+    col = texture2D(u_tex, v_uv).rgb;
+    float lit = smoothstep(0.45, 0.0, r);
+    col = mix(col, col * (0.35 + 0.65 * lit) + lit * 0.12, u_m.z);
+  } else {
+    float wv = sin(r * 70.0 - u_time * 9.0) * exp(-r * 6.0);
+    uv = v_uv + normalize(d + 1e-5) / asp * wv * 0.012 * u_m.z;
+    col = texture2D(u_tex, clamp(uv, 0.0, 1.0)).rgb + wv * 0.06 * u_m.z;
+  }
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`;
+function wpGLTouch(ctx, w, h, mode, mx, my, strength, t) {
+  const prog = wpGL() && wpGLProgram('touch', WPGL_TOUCH);
+  if (!prog) return;
+  const gl = WPGL.gl, L = prog.locs;
+  const { W, H } = wpGLBegin(prog, w, h);
+  if (!WPGL.srcTex) WPGL.srcTex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, WPGL.srcTex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, ctx.canvas);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  if (L.u_tex) gl.uniform1i(L.u_tex, 0);
+  if (L.u_m) gl.uniform3f(L.u_m, mx, 1 - my, strength);
+  if (L.u_mode) gl.uniform1f(L.u_mode, { lens: 1, swirl: 2, spot: 3, water: 4 }[mode] || 1);
+  if (L.u_time) gl.uniform1f(L.u_time, t || 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  wpGLBlit(ctx, w, h, W, H, true);
 }
 
 /* ==========================================================================
@@ -5178,6 +5532,7 @@ let wallpaperState = {
   harmony: 'random',
   timeOfDayTint: false,
   tapRipple: true,
+  touchFx: 'lens',
   doubleTapPause: true,
   shakeRandomize: false,
   parallax: false,
@@ -5308,8 +5663,22 @@ function drawWallpaperFrame(t) {
   } else {
     wpRenderScene(ctx, w, h, t, wallpaperState, { bufKey: 'preview' });
   }
+  drawWallpaperTouch(ctx, w, h, t);
   drawWallpaperRipples(ctx, w, h);
 }
+/* The touch effect eases in while a finger (or mouse) is on the preview and
+   fades out after it leaves, so it never snaps. */
+const wpTouch = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5, s: 0, target: 0 };
+function drawWallpaperTouch(ctx, w, h, t) {
+  const mode = wallpaperState.touchFx;
+  if (!mode || mode === 'off' || (typeof wpEdit !== 'undefined' && wpEdit.on)) { wpTouch.s = 0; return; }
+  wpTouch.x += (wpTouch.tx - wpTouch.x) * 0.25;
+  wpTouch.y += (wpTouch.ty - wpTouch.y) * 0.25;
+  wpTouch.s += (wpTouch.target - wpTouch.s) * (wpTouch.target > wpTouch.s ? 0.2 : 0.08);
+  if (wpTouch.s < 0.01) { wpTouch.s = 0; return; }
+  wpGLTouch(ctx, w, h, mode, wpTouch.x, wpTouch.y, wpTouch.s, t);
+}
+function wpTouchSettling() { return wpTouch.target > 0 || wpTouch.s > 0.01; }
 function drawWallpaperRipples(ctx, w, h) {
   const now = performance.now();
   wpInteract.ripples = wpInteract.ripples.filter(r => now - r.start < 1400);
@@ -5334,7 +5703,7 @@ function wallpaperTick(ts) {
   else wallpaperAnimStart = ts - wallpaperFrozenT * 1000;
   drawWallpaperFrame(wallpaperFrozenT);
   // Still mode keeps ticking only while a ripple or tilt is settling.
-  const settling = wpInteract.ripples.length || (wallpaperState.parallax && (Math.abs(wpInteract.targetX - wpInteract.tiltX) > 0.01 || Math.abs(wpInteract.targetY - wpInteract.tiltY) > 0.01));
+  const settling = wpInteract.ripples.length || wpTouchSettling() || (wallpaperState.parallax && (Math.abs(wpInteract.targetX - wpInteract.tiltX) > 0.01 || Math.abs(wpInteract.targetY - wpInteract.tiltY) > 0.01));
   if (wallpaperState.live || settling) wallpaperAnimId = requestAnimationFrame(wallpaperTick);
   else wallpaperAnimId = null;
 }
@@ -5879,6 +6248,23 @@ wallpaperCanvas.addEventListener('pointermove', (e) => {
   wpInteract.targetY = clamp(((e.clientY - r.top) / r.height - 0.5) * 2, -1, 1);
   if (!wallpaperState.live) startWallpaperAnimation();
 });
+function wpTouchMove(e) {
+  if (!wallpaperState.touchFx || wallpaperState.touchFx === 'off') return;
+  const r = wallpaperCanvas.getBoundingClientRect();
+  wpTouch.tx = clamp((e.clientX - r.left) / r.width, 0, 1);
+  wpTouch.ty = clamp((e.clientY - r.top) / r.height, 0, 1);
+  if (e.pointerType === 'mouse' || e.buttons || e.type === 'pointerdown') {
+    if (wpTouch.target === 0) { wpTouch.x = wpTouch.tx; wpTouch.y = wpTouch.ty; }
+    wpTouch.target = 1;
+    if (!wallpaperState.live) startWallpaperAnimation();
+  }
+}
+wallpaperCanvas.addEventListener('pointermove', wpTouchMove);
+wallpaperCanvas.addEventListener('pointerdown', wpTouchMove);
+['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => wallpaperCanvas.addEventListener(ev, (e) => {
+  if (ev === 'pointerup' && e.pointerType === 'mouse') return;
+  wpTouch.target = 0;
+}));
 let wpTapDown = null, wpLastTap = 0;
 wallpaperCanvas.addEventListener('pointerdown', (e) => { wpTapDown = { x: e.clientX, y: e.clientY, t: performance.now() }; });
 wallpaperCanvas.addEventListener('pointerup', (e) => {
@@ -5901,6 +6287,7 @@ wallpaperCanvas.addEventListener('pointerup', (e) => {
     startWallpaperAnimation();
   }
 });
+document.getElementById('wallpaperTouchFx').addEventListener('change', (e) => { wallpaperState.touchFx = e.target.value; haptic(8); });
 [['wallpaperTapRipple', 'tapRipple'], ['wallpaperDoubleTapPause', 'doubleTapPause']].forEach(([id, key]) => {
   document.getElementById(id).addEventListener('change', (e) => { wallpaperState[key] = e.target.checked; });
 });
@@ -5918,6 +6305,7 @@ wallpaperCanvas.addEventListener('pointerup', (e) => {
   });
 });
 function syncWallpaperMotionUI() {
+  document.getElementById('wallpaperTouchFx').value = wallpaperState.touchFx || 'lens';
   document.getElementById('wallpaperTapRipple').checked = !!wallpaperState.tapRipple;
   document.getElementById('wallpaperDoubleTapPause').checked = !!wallpaperState.doubleTapPause;
   // Sensor toggles need a fresh permission tap on iOS, so they start off.
@@ -7075,6 +7463,9 @@ loadShortcuts();
 document.addEventListener('keydown', (e) => {
   const tag = document.activeElement.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  /* Design and Get code are full-screen: studio shortcuts would act on
+     the hidden studio behind them. */
+  if (document.querySelector('#composeOverlay.open, #codeOverlay.open, #ideasOverlay.open')) return;
   if (shortcutMatches(e, 'randomize')) {
     e.preventDefault();
     if (activeTab === 'palette') generatePalette();
@@ -7297,6 +7688,894 @@ function exportPaletteAsFigmaVariables(colors) {
 /* ==========================================================================
    QR scan-to-import
    ========================================================================== */
+
+/* ==========================================================================
+   Code export — a live background for your own site
+   ----------------------------------------------------------------
+   Signature (shader) styles export as a self-contained WebGL snippet: plain
+   HTML or a React component, ~5 KB, no libraries, honours reduced motion.
+   Any style can also export a CSS approximation built from its colors.
+   ========================================================================== */
+function wpCodeShaderSource(st) {
+  return (WPGL_HEAD + WPGL_LOOKS[st.draw.look]).replace(/\n\s*\n/g, '\n').trim();
+}
+function wpCodeUniforms() {
+  const s = wallpaperState;
+  const rnd = wpHashFn(s.seed);
+  const p = {};
+  Object.keys(WP_DEFAULT_PARAMS).forEach(k => { p[k] = Math.round(clamp(Number((s.params || {})[k] ?? WP_DEFAULT_PARAMS[k]), 0, 100)) / 100; });
+  const rgb = (hex) => { const c = hexToRgb(hex); return [c.r, c.g, c.b].map(v => +(v / 255).toFixed(4)); };
+  const fg = s.colors.length > 1 ? s.colors.slice(1, 7) : s.colors.slice(0, 1);
+  return {
+    bg: rgb(s.colors[0]), colors: fg.map(rgb), seed: +(rnd(1) * 40).toFixed(3), speed: +s.speed.toFixed(2),
+    p: [p.density, p.size, p.softness, p.angle], q: [p.thickness, p.depth],
+  };
+}
+/* The renderer shared by the HTML and React versions. */
+function wpCodeCore(st) {
+  const u = wpCodeUniforms();
+  const flat = [].concat(...u.colors);
+  while (flat.length < 18) flat.push(0);
+  return `const FS = ${JSON.stringify(wpCodeShaderSource(st))};
+const VS = 'attribute vec2 a_pos; varying vec2 v_uv; void main(){ v_uv = a_pos * 0.5 + 0.5; gl_Position = vec4(a_pos, 0.0, 1.0); }';
+function startGradii(canvas) {
+  const gl = canvas.getContext('webgl', { antialias: false, premultipliedAlpha: false });
+  if (!gl) { canvas.style.background = ${JSON.stringify(wpCodeCssBackground())}; return () => {}; }
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+  gl.bindAttribLocation(prog, 0, 'a_pos');
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  const U = (n) => gl.getUniformLocation(prog, n);
+  gl.uniform3fv(U('u_bg'), ${JSON.stringify(u.bg)});
+  gl.uniform3fv(U('u_c'), ${JSON.stringify(flat)});
+  gl.uniform1f(U('u_n'), ${u.colors.length});
+  gl.uniform1f(U('u_seed'), ${u.seed});
+  gl.uniform4f(U('u_p'), ${u.p.join(', ')});
+  gl.uniform2f(U('u_q'), ${u.q.join(', ')});
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const speed = ${u.speed};
+  let raf = 0;
+  const t0 = performance.now();
+  const draw = (now) => {
+    const d = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(canvas.clientWidth * d)), h = Math.max(1, Math.round(canvas.clientHeight * d));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    gl.viewport(0, 0, w, h);
+    gl.uniform2f(U('u_res'), w, h);
+    gl.uniform1f(U('u_time'), (still ? 3 : 3 + (now - t0) / 1000) * speed);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (!still) raf = requestAnimationFrame(draw);
+  };
+  raf = requestAnimationFrame(draw);
+  const ro = new ResizeObserver(() => { if (still) requestAnimationFrame(draw); });
+  ro.observe(canvas);
+  return () => { cancelAnimationFrame(raf); ro.disconnect(); };
+}`;
+}
+function wpCodeCssBackground() {
+  const s = wallpaperState;
+  const rnd = wpHashFn((s.seed || 'css') + ':css');
+  const fg = wpFg(s.colors);
+  const layers = fg.map((c, i) => `radial-gradient(at ${Math.round(10 + rnd(i * 2) * 80)}% ${Math.round(10 + rnd(i * 2 + 1) * 80)}%, ${c} 0px, transparent ${55 + Math.round(rnd(i + 9) * 15)}%)`);
+  return layers.join(', ') + ', ' + s.colors[0];
+}
+function wpCodeFor(kind) {
+  const st = WP_STYLE_MAP[wallpaperState.pattern];
+  const live = st && st.draw && st.draw.look;
+  const name = st ? st.name : 'Gradii';
+  if (kind === 'css' || !live) {
+    return `/* ${name} — made with Gradii. A static CSS approximation of the colors. */
+.gradii-bg {
+  background: ${wpCodeCssBackground()};
+}`;
+  }
+  const core = wpCodeCore(st);
+  if (kind === 'react') {
+    return `// ${name} — live background made with Gradii. No dependencies.
+// Usage: <GradiiBackground style={{ position: 'fixed', inset: 0, zIndex: -1 }} />
+import { useEffect, useRef } from 'react';
+
+${core}
+
+export default function GradiiBackground({ className, style }) {
+  const ref = useRef(null);
+  useEffect(() => startGradii(ref.current), []);
+  return <canvas ref={ref} className={className} aria-hidden="true" style={{ display: 'block', width: '100%', height: '100%', ...style }} />;
+}`;
+  }
+  return `<!-- ${name} — live background made with Gradii. Paste before </body>. -->
+<canvas id="gradii-bg" aria-hidden="true" style="position:fixed;inset:0;width:100%;height:100%;z-index:-1;display:block"></canvas>
+<script>
+(() => {
+${core}
+startGradii(document.getElementById('gradii-bg'));
+})();
+</script>`;
+}
+let codeKind = 'html';
+function openCodeExport() {
+  const ov = document.getElementById('codeOverlay');
+  const st = WP_STYLE_MAP[wallpaperState.pattern];
+  const live = !!(st && st.draw && st.draw.look);
+  if (!live) codeKind = 'css';
+  ov.querySelectorAll('[data-code-kind]').forEach(b => {
+    const k = b.dataset.codeKind;
+    b.disabled = !live && k !== 'css';
+    b.classList.toggle('active', k === codeKind);
+    b.setAttribute('aria-pressed', k === codeKind ? 'true' : 'false');
+  });
+  document.getElementById('codeNote').textContent = live
+    ? `${st.name} runs live on any site with WebGL (all modern browsers, including iPhone). Effects like glass or grain aren't included — save a video for those.`
+    : `Live code is for Signature styles (Vortex, Molten…). For ${st ? st.name : 'this style'} you get a CSS gradient built from its colors.`;
+  document.getElementById('codeOutput').textContent = wpCodeFor(codeKind);
+  ov.classList.add('open');
+}
+document.getElementById('btnWallpaperCode').addEventListener('click', openCodeExport);
+document.querySelectorAll('#codeOverlay [data-code-kind]').forEach(b => b.addEventListener('click', () => { codeKind = b.dataset.codeKind; openCodeExport(); }));
+document.getElementById('btnCodeCopy').addEventListener('click', (e) => copyText(document.getElementById('codeOutput').textContent, 'Code copied', e.currentTarget));
+document.getElementById('btnCodeDownload').addEventListener('click', () => {
+  const ext = codeKind === 'react' ? 'jsx' : codeKind === 'css' ? 'css' : 'html';
+  const body = codeKind === 'html'
+    ? `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Gradii background</title><style>html,body{margin:0;height:100%}</style></head><body>\n${wpCodeFor('html')}\n</body></html>\n`
+    : wpCodeFor(codeKind) + '\n';
+  saveFile(new Blob([body], { type: 'text/plain' }), `gradii-background.${ext}`, 'text/plain');
+});
+document.getElementById('btnCloseCode').addEventListener('click', () => document.getElementById('codeOverlay').classList.remove('open'));
+document.getElementById('codeOverlay').addEventListener('click', (e) => { if (e.target.id === 'codeOverlay') e.target.classList.remove('open'); });
+
+/* ==========================================================================
+   Compose: put words on a background — website hero, call-to-action banner,
+   App Store screenshot, social post. Ideas from supahero.io (hero builder),
+   cta.gallery (what makes a call to action convert) and screensdesign.com
+   (short captions above a device frame).
+   ========================================================================== */
+const COMPOSE_TEMPLATES = {
+  hero: { w: 1440, h: 900, head: 78 },
+  mhero: { w: 1170, h: 2532, head: 118 },
+  banner: { w: 1600, h: 600, head: 66 },
+  appstore: { w: 1290, h: 2796, head: 126 },
+  post: { w: 1080, h: 1350, head: 92 },
+  story: { w: 1080, h: 1920, head: 104 },
+  og: { w: 1200, h: 630, head: 68 },
+};
+const COMPOSE_COPY = {
+  signup: [
+    { eyebrow: 'New · Gradii', headline: 'Backgrounds nobody else has', sub: 'Make gradients, wallpapers and live backgrounds in seconds — right in your browser.', button: 'Start creating free', link: 'See examples →' },
+    { eyebrow: 'Free to start', headline: 'Your brand, in color', sub: 'Pick a mood, get a palette, export a hero. No design skills needed.', button: 'Create my account', link: 'How it works →' },
+    { eyebrow: '14-day trial', headline: 'Ship a better first impression', sub: 'Everything you need for a launch page that people remember. Cancel anytime.', button: 'Try it free — no card', link: 'Pricing →' },
+  ],
+  app: [
+    { eyebrow: 'On iPhone & Android', headline: 'Wallpapers that move', sub: 'Live backgrounds that react to your touch. Made by you, in a minute.', button: 'Get the app', link: 'Watch the video →' },
+    { eyebrow: 'Free download', headline: 'Make your phone yours', sub: 'A new look every morning — or keep the one you love.', button: 'Download free', link: 'See screenshots →' },
+  ],
+  buy: [
+    { eyebrow: 'One price, forever', headline: 'Every style. Every effect.', sub: 'Unlock the full studio once. No subscription, free updates.', button: 'Get it for ₹39', link: 'What’s included →' },
+    { eyebrow: 'Launch week', headline: 'Pro tools, small price', sub: 'Pay once and keep it. 7-day refund if it’s not for you.', button: 'Buy once, keep forever', link: 'Compare plans →' },
+  ],
+  newsletter: [
+    { eyebrow: 'Every Friday', headline: 'One beautiful palette a week', sub: 'Hand-picked colors with ready-to-use CSS. Unsubscribe in one click.', button: 'Send me the next one', link: 'Read past issues →' },
+    { eyebrow: 'Free guide', headline: 'Color, explained simply', sub: 'A 10-minute read that makes every design you touch look better.', button: 'Get the free guide', link: '' },
+  ],
+  waitlist: [
+    { eyebrow: 'Coming soon', headline: 'Something colorful is coming', sub: 'Be first in line. Early members get Pro free for life.', button: 'Join the waitlist', link: 'Follow along →' },
+    { eyebrow: 'Private beta', headline: 'Design without the wait', sub: 'We’re letting people in every week. No spam, just your invite.', button: 'Get early access', link: '' },
+  ],
+  appstore: [
+    { eyebrow: '', headline: 'Make it yours', sub: 'Live wallpapers in one tap' },
+    { eyebrow: '', headline: 'Touch it. It moves.', sub: 'Backgrounds that react to you' },
+    { eyebrow: '', headline: 'Colors that fit you', sub: 'Pick a mood, get a palette' },
+    { eyebrow: '', headline: 'Save in 4K', sub: 'Sharp on every screen' },
+  ],
+};
+const COMPOSE_VERBS = /^(start|get|try|create|join|download|buy|shop|claim|book|send|grab|see|explore|make|build|sign|subscribe|unlock|save|reserve|order|discover|upgrade|request|watch|install|open|play|launch|design|apply|contact|schedule|register|begin|find|reserve|pre-?order|donate|read|listen|show|give|add|choose|pick|enter|activate|redeem|upload)\b/i;
+const COMPOSE_GENERIC = /^(click here|submit|learn more|sign up|go|ok|continue|next|enter|more|here|click)$/i;
+const COMPOSE_RISK = /free|no card|cancel anytime|\bonce\b|no subscription|refund|trial|no spam|unsubscribe|guarantee/i;
+
+const composeState = {
+  template: 'hero', source: 'wallpaper', layout: 'center', font: 'sans', btnStyle: 'pill', scrim: 35, goal: 'signup',
+  ...COMPOSE_COPY.signup[0], suggest: { signup: 0 }, appCopy: { ...COMPOSE_COPY.appstore[0] }, shot: null,
+};
+try {
+  const saved = JSON.parse(localStorage.getItem('gradii_compose') || 'null');
+  if (saved && typeof saved === 'object') {
+    ['template', 'source', 'layout', 'font', 'btnStyle', 'goal', 'eyebrow', 'headline', 'sub', 'button', 'link'].forEach(k => {
+      if (typeof saved[k] === 'string') composeState[k] = saved[k];
+    });
+    if (typeof saved.scrim === 'number') composeState.scrim = clamp(saved.scrim, 0, 80);
+    if (saved.appCopy && typeof saved.appCopy.headline === 'string') composeState.appCopy = { eyebrow: '', headline: saved.appCopy.headline, sub: String(saved.appCopy.sub || '') };
+  }
+} catch (e) { /* defaults */ }
+if (!COMPOSE_TEMPLATES[composeState.template]) composeState.template = 'hero';
+function composeSave() {
+  try {
+    const { shot, suggest, ...rest } = composeState;
+    localStorage.setItem('gradii_compose', JSON.stringify(rest));
+  } catch (e) { /* private mode */ }
+}
+/* The App Store screenshot keeps its own short caption so switching
+   templates never loses a carefully written hero headline (and back). */
+function composeCopy() {
+  return composeState.template === 'appstore'
+    ? { eyebrow: composeState.appCopy.eyebrow || '', headline: composeState.appCopy.headline, sub: composeState.appCopy.sub, button: '', link: '' }
+    : composeState;
+}
+function composeColors(src) {
+  const raw = src === 'gradient' ? gradientState.stops.map(s => s.color)
+    : src === 'mesh' ? [meshState.baseColor, ...meshState.points.map(p => p.color)]
+    : wallpaperState.colors;
+  return raw.filter(c => /^#[0-9a-f]{6}$/i.test(c));
+}
+function composeBackground(ctx, w, h, src) {
+  ctx.save();
+  if (src === 'gradient') {
+    drawGradientToCanvas(ctx, w, h, gradientState);
+    wpApplyEffects(ctx, w, h, gradientState.fx, 0, studioFxEnv('gradient'));
+  } else if (src === 'mesh') {
+    drawMeshToCanvas(ctx, w, h, meshState);
+    wpApplyEffects(ctx, w, h, meshState.fx, 0, studioFxEnv('mesh'));
+  } else {
+    wpRenderScene(ctx, w, h, wallpaperFrozenT || 3, wallpaperState, { bufKey: 'compose' });
+  }
+  ctx.restore();
+}
+function composeWrap(ctx, text, maxW) {
+  const lines = [];
+  String(text || '').split(/\n/).forEach(par => {
+    let line = '';
+    par.split(/\s+/).filter(Boolean).forEach(word => {
+      const t = line ? line + ' ' + word : word;
+      if (line && ctx.measureText(t).width > maxW) { lines.push(line); line = word; } else line = t;
+    });
+    if (line) lines.push(line);
+  });
+  return lines;
+}
+function composeRoundRect(ctx, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+function composeFont(key, weightOverride, size) {
+  const f = (WP_TEXT_FONTS[key] || WP_TEXT_FONTS.sans).replace('{s}', Math.round(size));
+  return weightOverride ? f.replace(/^(italic )?\d+/, (m, it) => (it || '') + weightOverride) : f;
+}
+/* Average color of a region of what's already drawn (1×1 downsample). */
+function composeSample(ctx, x, y, w, h) {
+  try {
+    const s = wpBuf('compose:sample', 1, 1).getContext('2d', { willReadFrequently: true });
+    s.clearRect(0, 0, 1, 1);
+    const cw = ctx.canvas.width, ch = ctx.canvas.height;
+    const sx = clamp(x, 0, cw - 1), sy = clamp(y, 0, ch - 1);
+    s.drawImage(ctx.canvas, sx, sy, Math.max(1, Math.min(w, cw - sx)), Math.max(1, Math.min(h, ch - sy)), 0, 0, 1, 1);
+    const d = s.getImageData(0, 0, 1, 1).data;
+    return '#' + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, '0')).join('');
+  } catch (e) { return '#333333'; }
+}
+/* Button color: the palette color that stands out most from what's behind
+   it; its label is black or white, whichever reads better. If no palette
+   color reaches 4.5:1 with its label, fall back to plain white/black. */
+function composeButtonColors(bgHex, palette, textColor) {
+  let best = null, bestScore = -1;
+  palette.forEach(c => {
+    const label = bestTextColor(c);
+    const ok = contrastRatio(c, label) >= 4.5;
+    const score = contrastRatio(c, bgHex) + (ok ? 2 : 0);
+    if (score > bestScore) { bestScore = score; best = c; }
+  });
+  if (!best || contrastRatio(best, bgHex) < 1.6 || contrastRatio(best, bestTextColor(best)) < 4.5) best = textColor;
+  return { fill: best, label: bestTextColor(best) };
+}
+
+let composeLast = { labelContrast: 21 };
+function composeRender(ctx, cw, ch) {
+  const st = composeState;
+  const T = COMPOSE_TEMPLATES[st.template];
+  const copy = composeCopy();
+  const isApp = st.template === 'appstore';
+  composeBackground(ctx, cw, ch, st.source);
+  const k = cw / T.w;
+  const wide = T.w > T.h * 1.2;
+  const pad = T.w * (wide ? 0.075 : 0.085);
+  const layout = isApp ? 'center' : st.layout;
+  const left = layout === 'left';
+  const H = T.head;
+  const maxW = left && wide ? T.w * 0.52 : T.w - pad * 2;
+
+  ctx.save();
+  ctx.scale(k, k);
+  /* measure the text block first */
+  const fam = st.font;
+  ctx.font = composeFont(fam, null, H);
+  const headLines = composeWrap(ctx, copy.headline, maxW);
+  const subSize = H * (isApp ? 0.42 : 0.36);
+  ctx.font = composeFont('sans', '400', subSize);
+  const subLines = composeWrap(ctx, copy.sub, Math.min(maxW, H * 13));
+  const eyeSize = Math.max(H * 0.22, 16);
+  const btnSize = H * 0.3;
+  const hasBtn = !isApp && !!String(copy.button || '').trim();
+  const hasLink = !isApp && !!String(copy.link || '').trim();
+  const gapA = H * 0.28, gapB = H * 0.32, gapC = H * 0.62;
+  const btnH = btnSize * 2.6;
+  const blockH = (copy.eyebrow ? eyeSize * 1.4 + gapA : 0) + headLines.length * H * 1.06
+    + (subLines.length ? gapB + subLines.length * subSize * 1.4 : 0)
+    + (hasBtn || hasLink ? gapC + btnH : 0);
+  const top = isApp ? T.h * 0.075 : (T.h - blockH) / 2;
+  const x = left ? pad : T.w / 2;
+
+  /* text color from what's behind the text block */
+  const bg = composeSample(ctx, (left ? pad : (T.w - maxW) / 2) * k, top * k, maxW * k, blockH * k);
+  const lightBg = relLuminance(...Object.values(hexToRgb(bg))) > 0.36;
+  const textColor = lightBg ? '#111111' : '#ffffff';
+  /* shade behind text: darkens (or lightens) toward the text block */
+  const sa = st.scrim / 100;
+  if (sa > 0) {
+    const shade = lightBg ? '255,255,255' : '0,0,0';
+    let g;
+    if (isApp) {
+      g = ctx.createLinearGradient(0, 0, 0, T.h * 0.45);
+      g.addColorStop(0, `rgba(${shade},${sa})`); g.addColorStop(1, `rgba(${shade},0)`);
+    } else if (left && wide) {
+      g = ctx.createLinearGradient(0, 0, T.w * 0.8, 0);
+      g.addColorStop(0, `rgba(${shade},${sa * 1.1})`); g.addColorStop(1, `rgba(${shade},0)`);
+    } else {
+      g = ctx.createRadialGradient(T.w / 2, top + blockH / 2, 0, T.w / 2, top + blockH / 2, Math.max(T.w, blockH) * 0.75);
+      g.addColorStop(0, `rgba(${shade},${sa})`); g.addColorStop(1, `rgba(${shade},${sa * 0.35})`);
+    }
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, T.w, T.h);
+  }
+  const bgAfter = composeSample(ctx, (left ? pad : (T.w - maxW) / 2) * k, top * k, maxW * k, blockH * k);
+
+  ctx.fillStyle = textColor;
+  ctx.textAlign = left ? 'left' : 'center';
+  ctx.textBaseline = 'top';
+  ctx.shadowColor = lightBg ? 'rgba(255,255,255,0.25)' : 'rgba(0,0,0,0.3)';
+  ctx.shadowBlur = H * 0.25;
+  let y = top;
+  if (copy.eyebrow) {
+    ctx.font = composeFont('sans', '700', eyeSize);
+    const label = copy.eyebrow.toUpperCase();
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${(eyeSize * 0.12).toFixed(1)}px`;
+    const tw = ctx.measureText(label).width + eyeSize * 1.4;
+    const px = left ? x : x - tw / 2;
+    ctx.save();
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 0.16;
+    composeRoundRect(ctx, px, y, tw, eyeSize * 1.9, eyeSize);
+    ctx.fill();
+    ctx.restore();
+    ctx.fillText(label, left ? x + eyeSize * 0.7 : x, y + eyeSize * 0.45);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+    y += eyeSize * 1.9 + gapA * 0.8;
+  }
+  ctx.font = composeFont(fam, null, H);
+  headLines.forEach(l => { ctx.fillText(l, x, y); y += H * 1.06; });
+  if (subLines.length) {
+    y += gapB;
+    ctx.font = composeFont('sans', '400', subSize);
+    ctx.globalAlpha = 0.86;
+    subLines.forEach(l => { ctx.fillText(l, x, y); y += subSize * 1.4; });
+    ctx.globalAlpha = 1;
+  }
+  ctx.shadowBlur = 0;
+  composeLast = { labelContrast: 21, bg: bgAfter };
+  if (hasBtn || hasLink) {
+    y += gapC;
+    ctx.font = composeFont('sans', '700', btnSize);
+    const bw = hasBtn ? ctx.measureText(copy.button).width + btnSize * 2.4 : 0;
+    ctx.font = composeFont('sans', '600', btnSize);
+    const lw = hasLink ? ctx.measureText(copy.link).width : 0;
+    const gap = hasBtn && hasLink ? btnSize * 1.6 : 0;
+    let bx = left ? x : x - (bw + gap + lw) / 2;
+    if (hasBtn) {
+      const style = st.btnStyle;
+      const r = style === 'pill' ? btnH / 2 : style === 'solid' ? btnH * 0.22 : btnH * 0.3;
+      let labelColor;
+      if (style === 'glass') {
+        ctx.fillStyle = lightBg ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.16)';
+        composeRoundRect(ctx, bx, y, bw, btnH, r); ctx.fill();
+        ctx.strokeStyle = lightBg ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.45)';
+        ctx.lineWidth = Math.max(1.5, btnSize * 0.06); ctx.stroke();
+        labelColor = textColor;
+        composeLast.labelContrast = contrastRatio(textColor, bgAfter);
+      } else if (style === 'outline') {
+        ctx.strokeStyle = textColor;
+        ctx.lineWidth = Math.max(2, btnSize * 0.09);
+        composeRoundRect(ctx, bx, y, bw, btnH, r); ctx.stroke();
+        labelColor = textColor;
+        composeLast.labelContrast = contrastRatio(textColor, bgAfter);
+      } else {
+        const c = composeButtonColors(bgAfter, composeColors(st.source), textColor);
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.28)';
+        ctx.shadowBlur = btnH * 0.4; ctx.shadowOffsetY = btnH * 0.12;
+        ctx.fillStyle = c.fill;
+        composeRoundRect(ctx, bx, y, bw, btnH, r); ctx.fill();
+        ctx.restore();
+        labelColor = c.label;
+        composeLast.labelContrast = contrastRatio(c.fill, c.label);
+      }
+      ctx.fillStyle = labelColor;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = composeFont('sans', '700', btnSize);
+      ctx.fillText(copy.button, bx + bw / 2, y + btnH / 2 + btnSize * 0.04);
+      bx += bw + gap;
+    }
+    if (hasLink) {
+      ctx.fillStyle = textColor;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.font = composeFont('sans', '600', btnSize);
+      ctx.fillText(copy.link, bx, y + btnH / 2 + btnSize * 0.04);
+    }
+  }
+  ctx.restore();
+
+  if (isApp) composePhone(ctx, k, T);
+}
+/* App Store shot: a phone below the caption, showing the user's screenshot
+   (or the current wallpaper), bleeding off the bottom edge as the store's
+   best listings do. */
+function composePhone(ctx, k, T) {
+  const pw = T.w * 0.74, ph = pw * 2.17;
+  const px = (T.w - pw) / 2, py = T.h * 0.235;
+  const R = pw * 0.15, bez = pw * 0.032;
+  ctx.save();
+  ctx.scale(k, k);
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = pw * 0.12; ctx.shadowOffsetY = pw * 0.04;
+  ctx.fillStyle = '#0b0b0d';
+  composeRoundRect(ctx, px, py, pw, ph, R); ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+  ctx.lineWidth = pw * 0.006;
+  composeRoundRect(ctx, px + pw * 0.004, py + pw * 0.004, pw - pw * 0.008, ph - pw * 0.008, R); ctx.stroke();
+  const sx = px + bez, sy = py + bez, sw = pw - bez * 2, sh = ph - bez * 2;
+  ctx.save();
+  composeRoundRect(ctx, sx, sy, sw, sh, R - bez); ctx.clip();
+  const shot = composeState.shot;
+  if (shot) {
+    const s = Math.max(sw / shot.naturalWidth, sh / shot.naturalHeight);
+    const dw = shot.naturalWidth * s, dh = shot.naturalHeight * s;
+    ctx.drawImage(shot, sx + (sw - dw) / 2, sy, dw, dh);
+  } else {
+    const bw = Math.max(2, Math.round(sw * k)), bh = Math.max(2, Math.round(sh * k));
+    const buf = wpBuf('compose:screen', bw, bh);
+    const bc = buf.getContext('2d');
+    bc.clearRect(0, 0, bw, bh);
+    wpRenderScene(bc, bw, bh, (wallpaperFrozenT || 3) + 1.7, wallpaperState, { bufKey: 'composeScreen' });
+    ctx.drawImage(buf, 0, 0, bw, bh, sx, sy, sw, sh);
+    /* status bar so it reads as a phone screen */
+    ctx.fillStyle = '#ffffff';
+    ctx.font = composeFont('sans', '600', pw * 0.04);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.globalAlpha = 0.92;
+    ctx.fillText('9:41', sx + sw * 0.11, sy + pw * 0.075);
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+  /* Dynamic Island */
+  ctx.fillStyle = '#000';
+  composeRoundRect(ctx, px + pw / 2 - pw * 0.15, sy + pw * 0.035, pw * 0.3, pw * 0.085, pw * 0.0425); ctx.fill();
+  ctx.restore();
+}
+
+/* ---- checklist (from cta.gallery's teardown of converting buttons) ---- */
+function composeChecks() {
+  const copy = composeCopy();
+  const isApp = composeState.template === 'appstore';
+  const items = [];
+  const headWords = String(copy.headline || '').trim().split(/\s+/).filter(Boolean).length;
+  if (isApp) {
+    items.push([headWords > 0 && headWords <= 6, headWords ? (headWords <= 6 ? 'Caption reads in a glance' : `Caption is ${headWords} words — 6 or fewer reads in a glance`) : 'Add a short caption']);
+    items.push([!!composeState.shot, composeState.shot ? 'Your screenshot is in the frame' : 'Add your app screenshot (showing the current wallpaper for now)']);
+    items.push([String(copy.sub || '').length <= 40, 'Supporting line stays short']);
+  } else {
+    const b = String(copy.button || '').trim();
+    const words = b.split(/\s+/).filter(Boolean);
+    if (!b) items.push([false, 'Add a button — one clear next step']);
+    else {
+      items.push([COMPOSE_VERBS.test(b) && !COMPOSE_GENERIC.test(b), COMPOSE_GENERIC.test(b) ? `“${b}” is generic — say what they get` : COMPOSE_VERBS.test(b) ? 'Button starts with an action' : 'Start the button with a verb (Get, Start, Join…)']);
+      items.push([words.length <= 5, words.length <= 5 ? 'Button is short' : `Button is ${words.length} words — 5 or fewer`]);
+      items.push([composeLast.labelContrast >= 4.5, composeLast.labelContrast >= 4.5 ? `Button text is readable (${composeLast.labelContrast.toFixed(1)}:1)` : `Button text is hard to read (${composeLast.labelContrast.toFixed(1)}:1, needs 4.5)`]);
+    }
+    items.push([headWords > 0 && headWords <= 10, !headWords ? 'Add a headline' : headWords <= 10 ? 'Headline is short enough to scan' : `Headline is ${headWords} words — 10 or fewer`]);
+    const all = [copy.button, copy.sub, copy.link, copy.eyebrow].join(' ');
+    items.push([COMPOSE_RISK.test(all), COMPOSE_RISK.test(all) ? 'Removes risk (free, no card, refund…)' : 'Tip: lower the risk — “free”, “no card needed”, “cancel anytime”']);
+  }
+  const ul = document.getElementById('composeChecks');
+  ul.innerHTML = '';
+  items.forEach(([ok, text]) => {
+    const li = document.createElement('li');
+    li.className = ok ? 'ok' : 'warn';
+    li.textContent = text;
+    ul.appendChild(li);
+  });
+}
+
+/* ---- preview ---- */
+const composeOverlay = document.getElementById('composeOverlay');
+const composeCanvas = document.getElementById('composeCanvas');
+let composeFrame = 0;
+function composeDraw() {
+  if (composeFrame) return;
+  composeFrame = requestAnimationFrame(() => {
+    composeFrame = 0;
+    if (!composeOverlay.classList.contains('open')) return;
+    const stage = composeCanvas.parentElement;
+    const cs = getComputedStyle(stage);
+    const aw = stage.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const ah = stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    if (aw < 10 || ah < 10) return;
+    const T = COMPOSE_TEMPLATES[composeState.template];
+    const s = Math.min(aw / T.w, ah / T.h);
+    const cssW = Math.floor(T.w * s), cssH = Math.floor(T.h * s);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const pw = Math.round(cssW * dpr), ph = Math.round(cssH * dpr);
+    composeCanvas.style.width = cssW + 'px';
+    composeCanvas.style.height = cssH + 'px';
+    if (composeCanvas.width !== pw || composeCanvas.height !== ph) { composeCanvas.width = pw; composeCanvas.height = ph; }
+    const ctx = composeCanvas.getContext('2d');
+    ctx.clearRect(0, 0, pw, ph);
+    composeRender(ctx, pw, ph);
+    composeChecks();
+  });
+}
+function composeLoadFont() {
+  const theme = WP_TEXT_FONT_THEMES[composeState.font];
+  if (!theme) return;
+  ensureThemeFonts(theme);
+  if (document.fonts && document.fonts.load) {
+    document.fonts.load(composeFont(composeState.font, null, 40)).then(() => composeDraw()).catch(() => {});
+  }
+}
+function composeSyncUI() {
+  const st = composeState;
+  const copy = composeCopy();
+  const isApp = st.template === 'appstore';
+  document.getElementById('composeTemplate').value = st.template;
+  document.getElementById('composeGoal').value = st.goal;
+  document.getElementById('composeEyebrow').value = copy.eyebrow || '';
+  document.getElementById('composeHeadline').value = copy.headline || '';
+  document.getElementById('composeSub').value = copy.sub || '';
+  document.getElementById('composeButton').value = st.button || '';
+  document.getElementById('composeLink').value = st.link || '';
+  document.getElementById('composeFont').value = st.font;
+  document.getElementById('composeBtnStyle').value = st.btnStyle;
+  document.getElementById('composeScrim').value = st.scrim;
+  document.getElementById('composeScrimVal').textContent = st.scrim;
+  composeOverlay.querySelectorAll('[data-compose-cta]').forEach(el => { el.hidden = isApp; });
+  composeOverlay.querySelector('[data-compose-layout]').hidden = isApp;
+  composeOverlay.querySelector('[data-compose-shot]').hidden = !isApp;
+  composeOverlay.querySelector('.compose-goal-row').hidden = isApp;
+  document.getElementById('btnComposeShot').textContent = st.shot ? '🖼 Change screenshot' : '🖼 Add your app screenshot';
+  document.getElementById('btnComposeHtml').hidden = isApp;
+  composeOverlay.querySelectorAll('#composeSource [data-src]').forEach(b => {
+    b.classList.toggle('active', b.dataset.src === st.source);
+    b.setAttribute('aria-pressed', b.dataset.src === st.source ? 'true' : 'false');
+  });
+  composeOverlay.querySelectorAll('#composeLayout [data-layout]').forEach(b => {
+    b.classList.toggle('active', b.dataset.layout === st.layout);
+    b.setAttribute('aria-pressed', b.dataset.layout === st.layout ? 'true' : 'false');
+  });
+}
+function openCompose(source) {
+  if (source) composeState.source = source;
+  composeSyncUI();
+  composeOverlay.classList.add('open');
+  composeLoadFont();
+  composeDraw();
+  setTimeout(() => document.getElementById('composeHeadline').focus({ preventScroll: true }), 50);
+}
+function closeCompose() {
+  composeOverlay.classList.remove('open');
+  composeSave();
+}
+document.querySelectorAll('[data-compose-from]').forEach(b => b.addEventListener('click', () => openCompose(b.dataset.composeFrom)));
+document.getElementById('btnCloseCompose').addEventListener('click', closeCompose);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && composeOverlay.classList.contains('open')) closeCompose(); });
+if ('ResizeObserver' in window) new ResizeObserver(() => composeDraw()).observe(composeCanvas.parentElement);
+
+document.getElementById('composeTemplate').addEventListener('change', (e) => {
+  composeState.template = e.target.value;
+  composeSyncUI(); composeDraw(); composeSave();
+});
+[['composeEyebrow', 'eyebrow'], ['composeHeadline', 'headline'], ['composeSub', 'sub'], ['composeButton', 'button'], ['composeLink', 'link']].forEach(([id, key]) => {
+  document.getElementById(id).addEventListener('input', (e) => {
+    if (composeState.template === 'appstore' && key !== 'button' && key !== 'link') composeState.appCopy[key] = e.target.value;
+    else composeState[key] = e.target.value;
+    composeDraw();
+  });
+  document.getElementById(id).addEventListener('change', composeSave);
+});
+document.getElementById('composeGoal').addEventListener('change', (e) => {
+  composeState.goal = e.target.value;
+  composeState.suggest[composeState.goal] = -1;
+  composeSuggest();
+});
+function composeSuggest() {
+  const isApp = composeState.template === 'appstore';
+  const key = isApp ? 'appstore' : composeState.goal;
+  const list = COMPOSE_COPY[key] || COMPOSE_COPY.signup;
+  const i = ((composeState.suggest[key] ?? 0) + 1 + list.length) % list.length;
+  composeState.suggest[key] = i;
+  const c = list[i];
+  if (isApp) composeState.appCopy = { eyebrow: '', headline: c.headline, sub: c.sub };
+  else Object.assign(composeState, { eyebrow: c.eyebrow, headline: c.headline, sub: c.sub, button: c.button, link: c.link });
+  composeSyncUI(); composeDraw(); composeSave();
+  haptic(8);
+}
+document.getElementById('btnComposeSuggest').addEventListener('click', composeSuggest);
+composeOverlay.querySelectorAll('#composeSource [data-src]').forEach(b => b.addEventListener('click', () => {
+  composeState.source = b.dataset.src; composeSyncUI(); composeDraw(); composeSave();
+}));
+composeOverlay.querySelectorAll('#composeLayout [data-layout]').forEach(b => b.addEventListener('click', () => {
+  composeState.layout = b.dataset.layout; composeSyncUI(); composeDraw(); composeSave();
+}));
+document.getElementById('composeFont').addEventListener('change', (e) => { composeState.font = e.target.value; composeLoadFont(); composeDraw(); composeSave(); });
+document.getElementById('composeBtnStyle').addEventListener('change', (e) => { composeState.btnStyle = e.target.value; composeDraw(); composeSave(); });
+document.getElementById('composeScrim').addEventListener('input', (e) => {
+  composeState.scrim = +e.target.value;
+  document.getElementById('composeScrimVal').textContent = composeState.scrim;
+  composeDraw();
+});
+document.getElementById('composeScrim').addEventListener('change', composeSave);
+
+let composeShotInput = null;
+document.getElementById('btnComposeShot').addEventListener('click', () => {
+  if (!composeShotInput) {
+    composeShotInput = document.createElement('input');
+    composeShotInput.type = 'file';
+    composeShotInput.accept = 'image/*';
+    composeShotInput.hidden = true;
+    document.body.appendChild(composeShotInput);
+    composeShotInput.addEventListener('change', () => {
+      const f = composeShotInput.files && composeShotInput.files[0];
+      composeShotInput.value = '';
+      if (!f) return;
+      const img = new Image();
+      img.onload = () => { composeState.shot = img; composeSyncUI(); composeDraw(); };
+      img.onerror = () => showToast('That image could not be opened');
+      img.src = URL.createObjectURL(f);
+    });
+  }
+  composeShotInput.click();
+});
+
+document.getElementById('btnComposePng').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  const T = COMPOSE_TEMPLATES[composeState.template];
+  btn.disabled = true;
+  try {
+    const c = document.createElement('canvas');
+    c.width = T.w; c.height = T.h;
+    composeRender(c.getContext('2d'), T.w, T.h);
+    const blob = await new Promise(res => c.toBlob(res, 'image/png'));
+    if (!blob) throw new Error('no blob');
+    await saveFile(blob, `gradii-${composeState.template}-${T.w}x${T.h}.png`, 'image/png');
+    haptic(12);
+  } catch (err) {
+    showToast('Could not save the image');
+  } finally { btn.disabled = false; }
+});
+
+function composeEsc(s) {
+  return String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+function composeHtml() {
+  const st = composeState;
+  const copy = composeCopy();
+  const sa = st.scrim / 100;
+  const textColor = composeLast.bg && relLuminance(...Object.values(hexToRgb(composeLast.bg))) > 0.36 ? '#111111' : '#ffffff';
+  const shade = textColor === '#111111' ? '255,255,255' : '0,0,0';
+  const scrim = sa > 0 ? `linear-gradient(rgba(${shade},${sa.toFixed(2)}), rgba(${shade},${sa.toFixed(2)}))` : '';
+  let bg;
+  if (st.source === 'gradient') bg = `background: ${scrim ? scrim + ', ' : ''}${buildGradientCss(gradientState)};`;
+  else if (st.source === 'mesh') {
+    const layers = buildMeshCssLayers(meshState);
+    bg = `background-color: ${meshState.baseColor}; background-image: ${[scrim, ...layers].filter(Boolean).join(', ')};`;
+  } else bg = `background: ${scrim ? scrim + ', ' : ''}${wpCodeCssBackground()};`;
+  const families = {
+    sans: `'Inter', system-ui, -apple-system, sans-serif`, display: `'Bricolage Grotesque', 'Archivo', system-ui, sans-serif`,
+    serif: `'Instrument Serif', 'Iowan Old Style', Georgia, serif`, mono: `'IBM Plex Mono', ui-monospace, Menlo, monospace`,
+  };
+  const headWeight = st.font === 'serif' ? '400' : st.font === 'display' ? '800' : st.font === 'mono' ? '500' : '700';
+  const left = st.layout === 'left';
+  const btn = composeButtonColors(composeLast.bg || '#333333', composeColors(st.source), textColor);
+  const radius = st.btnStyle === 'pill' ? '999px' : st.btnStyle === 'solid' ? '12px' : '14px';
+  const btnCss = st.btnStyle === 'glass'
+    ? `background: rgba(255,255,255,${textColor === '#111111' ? '0.45' : '0.16'}); color: ${textColor}; border: 1px solid ${textColor === '#111111' ? 'rgba(0,0,0,.18)' : 'rgba(255,255,255,.45)'}; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);`
+    : st.btnStyle === 'outline' ? `background: transparent; color: ${textColor}; border: 2px solid ${textColor};`
+    : `background: ${btn.fill}; color: ${btn.label}; border: 0; box-shadow: 0 10px 24px -10px rgba(0,0,0,.45);`;
+  const font = st.font === 'sans' ? '' : `\n<!-- Font: add ${st.font === 'serif' ? 'Instrument Serif' : st.font === 'mono' ? 'IBM Plex Mono' : 'Bricolage Grotesque'} from Google Fonts, or the fallback is used. -->`;
+  return `<!-- Hero made with Gradii.${st.source === 'wallpaper' ? ' The background is a CSS version of your wallpaper — use "Get code" in the Wallpaper studio for the live one.' : ''} -->${font}
+<section style="position: relative; display: grid; place-items: ${left ? 'center start' : 'center'}; min-height: min(100vh, 900px); padding: clamp(32px, 7vw, 112px); box-sizing: border-box; ${bg} color: ${textColor}; text-align: ${left ? 'left' : 'center'}; font-family: 'Inter', system-ui, -apple-system, sans-serif;">
+  <div style="max-width: 46rem;">${copy.eyebrow ? `
+    <p style="display: inline-block; margin: 0 0 1.2rem; padding: .45em 1em; border-radius: 999px; background: ${textColor === '#111111' ? 'rgba(0,0,0,.08)' : 'rgba(255,255,255,.16)'}; font-size: .8rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;">${composeEsc(copy.eyebrow)}</p>` : ''}
+    <h1 style="margin: 0; font-family: ${families[st.font] || families.sans}; font-weight: ${headWeight}; font-size: clamp(2.4rem, 6vw, 4.8rem); line-height: 1.04; letter-spacing: -0.02em; text-wrap: balance;">${composeEsc(copy.headline)}</h1>${copy.sub ? `
+    <p style="margin: 1.2rem ${left ? '0' : 'auto'} 0; max-width: 36rem; font-size: clamp(1.05rem, 2vw, 1.3rem); line-height: 1.5; opacity: .86;">${composeEsc(copy.sub)}</p>` : ''}${copy.button || copy.link ? `
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 1.4rem; justify-content: ${left ? 'flex-start' : 'center'}; margin-top: 2.2rem;">${copy.button ? `
+      <a href="#" style="display: inline-block; padding: .95em 1.7em; border-radius: ${radius}; font-weight: 700; font-size: 1.05rem; text-decoration: none; ${btnCss}">${composeEsc(copy.button)}</a>` : ''}${copy.link ? `
+      <a href="#" style="color: inherit; font-weight: 600; text-decoration: none;">${composeEsc(copy.link)}</a>` : ''}
+    </div>` : ''}
+  </div>
+</section>`;
+}
+document.getElementById('btnComposeHtml').addEventListener('click', (e) => copyText(composeHtml(), 'HTML copied — paste it into your site', e.currentTarget));
+
+
+/* ==========================================================================
+   Ideas: a gallery of finished looks (style + colors + effects), like the
+   preset walls of Pryzm and Murmur. One tap applies the whole look to the
+   Wallpaper studio; "Make a hero" goes straight on into Design.
+   ========================================================================== */
+const IDEAS = [
+  { id: 'moltenSunset', name: 'Molten Sunset', pattern: 'glMolten', speed: 0.8, colors: ['#140608', '#ff5e3a', '#ffb347', '#c2185b'], effects: { light: 'rays', lightAmount: 0.5, grain: 0.12 }, tags: ['live', 'bold', 'web'] },
+  { id: 'deepVortex', name: 'Deep Vortex', pattern: 'glVortex', speed: 0.9, colors: ['#05050f', '#5b5bff', '#00e5ff', '#ff3cac'], effects: { glow: 0.3, vignette: 0.3 }, tags: ['live', 'bold'] },
+  { id: 'studioSpot', name: 'Studio Spotlight', pattern: 'glMolten', speed: 0.5, colors: ['#0a0a0c', '#2b2b33', '#8a8a99', '#e6e6ee'], effects: { light: 'spot', lightAmount: 0.7, grain: 0.18 }, tags: ['live', 'calm', 'web'] },
+  { id: 'reedGarden', name: 'Reed Garden', pattern: 'glReeds', speed: 0.7, colors: ['#0b1f17', '#2ecc71', '#a8e063', '#f1f7b5'], effects: { grain: 0.1 }, tags: ['live', 'calm', 'glass'] },
+  { id: 'satinRose', name: 'Satin Rose', pattern: 'glSatin', speed: 0.6, colors: ['#2a0a14', '#ff8fab', '#ffc2d1', '#fb6f92'], effects: { grain: 0.06 }, tags: ['live', 'calm', 'web'] },
+  { id: 'carrara', name: 'Carrara', pattern: 'glMarble', speed: 0.4, colors: ['#f4f1ec', '#bdb7ae', '#7c7368', '#c9a227'], effects: { texture: 'paper', textureAmount: 0.3 }, tags: ['live', 'calm', 'web'] },
+  { id: 'auroraNight', name: 'Aurora Night', pattern: 'glPolar', speed: 0.7, colors: ['#020814', '#00f2fe', '#43cea2', '#7b2ff7'], effects: { particles: 'snow', particleAmount: 0.3, particleSize: 0.3 }, tags: ['live', 'calm'] },
+  { id: 'soapFilm', name: 'Soap Film', pattern: 'glIridescent', speed: 0.8, colors: ['#101018', '#7afcff', '#feff9c', '#ff7eb9'], effects: { chroma: 0.3 }, tags: ['live', 'bold'] },
+  { id: 'poolLight', name: 'Pool Light', pattern: 'glCaustics', speed: 0.7, colors: ['#012a4a', '#2a6f97', '#61a5c2', '#a9d6e5'], effects: { waves: 0.35, wavesSize: 0.5 }, tags: ['live', 'calm'] },
+  { id: 'terminal', name: 'Terminal', pattern: 'glVortex', speed: 0.8, colors: ['#000000', '#00ff66', '#00aa44', '#003311'], effects: { stylize: 'ascii', stylizeSize: 0.35, asciiInk: 'terminal' }, tags: ['live', 'retro', 'bold'] },
+  { id: 'frostedPeach', name: 'Frosted Peach', pattern: 'frostedGlass', speed: 0.8, colors: ['#fdf1e8', '#ff9a8b', '#ff6a88', '#a18cd1'], effects: { grain: 0.08 }, tags: ['glass', 'calm', 'web'] },
+  { id: 'neonReeds', name: 'Neon Reeds', pattern: 'flutedGlass', speed: 1.0, colors: ['#07060d', '#7b2ff7', '#f107a3', '#00d2ff'], effects: { glow: 0.25, vignette: 0.25, grain: 0.1 }, tags: ['glass', 'bold'] },
+  { id: 'rainyWindow', name: 'Rainy Window', pattern: 'flowingMesh', speed: 0.6, colors: ['#0d1b2a', '#415a77', '#778da9', '#e0b872'], effects: { rain: 0.65, vignette: 0.3 }, tags: ['glass', 'calm'] },
+  { id: 'bubbleBath', name: 'Bubble Bath', pattern: 'liquidGlass', speed: 0.7, colors: ['#e0f7fa', '#80deea', '#f8bbd0', '#ce93d8'], effects: { sparkles: 0.3 }, tags: ['glass', 'calm'] },
+  { id: 'morningNote', name: 'Morning Note', pattern: 'frostedGlass', speed: 0.6, colors: ['#f6efe6', '#f4a261', '#e9c46a', '#e76f51'], effects: { text: 'Breathe in.', textFont: 'serif', textSize: 0.55, textPos: 'center', grain: 0.08 }, tags: ['glass', 'calm'] },
+  { id: 'risoPrint', name: 'Riso Print', pattern: 'grainyPoster', speed: 0.7, colors: ['#fff4e6', '#ff5e5b', '#00cecb', '#ffed66'], effects: { texture: 'halftone', textureAmount: 0.35 }, tags: ['retro', 'bold'] },
+  { id: 'seventies', name: 'Seventies Sun', pattern: 'retroStripes', speed: 0.6, colors: ['#fbeee0', '#d9480f', '#f59f00', '#6b4226'], effects: { grain: 0.18, vignette: 0.1 }, tags: ['retro', 'web'] },
+  { id: 'eightBit', name: '8-bit Dusk', pattern: 'auroraFlow', speed: 0.9, colors: ['#1a1033', '#ff6ec7', '#7873f5', '#4ade80'], effects: { stylize: 'pixel', stylizeSize: 0.4 }, tags: ['retro', 'bold'] },
+  { id: 'bauhaus', name: 'Bauhaus Paper', pattern: 'bauhaus', speed: 0.8, colors: ['#f1e9da', '#e4572e', '#29335c', '#f3a712', '#0f7173'], effects: { texture: 'paper', textureAmount: 0.5 }, tags: ['retro', 'web'] },
+  { id: 'synthGrid', name: 'Synth Grid', pattern: 'synthwave', speed: 1.0, colors: ['#0d0221', '#ff2a6d', '#05d9e8', '#d1f7ff'], effects: { glow: 0.4, chroma: 0.2 }, tags: ['retro', 'bold'] },
+  { id: 'filmNoir', name: 'Film Noir', pattern: 'radialPulse', speed: 1.0, colors: ['#050505', '#b23a48', '#4a4e69'], effects: { grain: 0.45, vignette: 0.55, glow: 0.1, duotone: { shadow: '#0a0508', highlight: '#e8c4a0' } }, tags: ['retro'] },
+  { id: 'firefly', name: 'Firefly', pattern: 'flowingMesh', speed: 0.6, colors: ['#050a0e', '#1b4332', '#2d6a4f', '#ffd166'], effects: { particles: 'embers', particleAmount: 0.45, vignette: 0.4 }, tags: ['calm'] },
+  { id: 'firstSnow', name: 'First Snow', pattern: 'flowingMesh', speed: 0.5, colors: ['#c9d6e3', '#ffffff', '#a1c4fd', '#c2e9fb'], effects: { particles: 'snow', particleAmount: 0.55, particleSize: 0.45 }, tags: ['calm'] },
+  { id: 'party', name: 'Party Mode', pattern: 'conicSpin', speed: 0.6, colors: ['#fffdf5', '#f7971e', '#ffd200', '#a8ff78'], effects: { particles: 'confetti', particleAmount: 0.5 }, tags: ['bold', 'web'] },
+  { id: 'goldenHour', name: 'Golden Hour', pattern: 'paperLayers', speed: 0.6, colors: ['#fdf6ec', '#f6c28b', '#e76f51', '#2a9d8f', '#264653'], effects: { light: 'rays', lightAmount: 0.55, lightAngle: 0.3, leak: 0.25 }, tags: ['calm', 'web'] },
+  { id: 'blueprint', name: 'Blueprint', pattern: 'flowingMesh', speed: 0.5, colors: ['#0b2545', '#13315c', '#134074', '#8da9c4'], effects: { pattern: 'grid', patternAmount: 0.45, patternSize: 0.3, grain: 0.08 }, tags: ['calm', 'web'] },
+];
+const IDEA_FILTERS = [['all', 'All'], ['live', 'Live'], ['calm', 'Calm'], ['bold', 'Bold'], ['glass', 'Glass'], ['retro', 'Retro'], ['web', 'For websites'], ['classic', 'Classics']];
+const IDEA_FX_NAMES = { glow: 'glow', light: 'light', leak: 'light leak', flare: 'flare', bokeh: 'bokeh', sparkles: 'sparkles', glass: 'glass', rain: 'rain', waves: 'waves', pattern: 'pattern', texture: 'texture', stylize: 'stylize', tone: 'tone', chroma: 'chroma', duotone: 'duotone', grain: 'grain', vignette: 'vignette', particles: 'particles', text: 'words' };
+function ideaList() {
+  return IDEAS.concat(WALLPAPER_PRESETS.map(p => ({ id: 'classic-' + p.name, name: p.name, pattern: p.pattern, speed: p.speed, colors: p.colors, effects: p.effects || {}, tags: ['classic'] })));
+}
+/* The full state an idea renders with. Built directly (not through
+   normalizeWallpaperState) so Pro looks still preview for free users. */
+function ideaState(idea) {
+  return {
+    pattern: idea.pattern, speed: idea.speed || 1, colors: [...idea.colors], locked: idea.colors.map(() => false),
+    params: Object.assign({}, WP_DEFAULT_PARAMS, idea.params || {}),
+    effects: Object.assign({}, WP_FX_DEFAULT, JSON.parse(JSON.stringify(idea.effects || {}))),
+    overlay: { style: 'none', opacity: 0.5, blend: 'soft-light' }, objects: null, seed: 'idea:' + idea.id, timeOfDayTint: false,
+  };
+}
+function ideaWhat(idea) {
+  const st = WP_STYLE_MAP[idea.pattern];
+  const fx = Object.assign({}, WP_FX_DEFAULT, idea.effects || {});
+  const on = Object.keys(IDEA_FX_NAMES).filter(k => {
+    const v = fx[k];
+    return v && v !== 'none' && (typeof v !== 'string' || k !== 'text' || v.trim());
+  }).map(k => k === 'stylize' ? fx.stylize : k === 'particles' ? fx.particles : k === 'light' ? (fx.light === 'rays' ? 'god rays' : 'spotlight') : IDEA_FX_NAMES[k]);
+  return [st ? st.name : idea.pattern, ...on.slice(0, 2)].join(' · ');
+}
+function ideaIsPro(idea) {
+  const st = WP_STYLE_MAP[idea.pattern];
+  return !!(st && st.pro);
+}
+function applyIdea(idea, thenHero) {
+  if (ideaIsPro(idea) && !isProUnlocked()) {
+    showToast(`${idea.name} uses a Pro style — unlock to use it`);
+    openProModal();
+    return;
+  }
+  applyWallpaperLook(ideaState(idea));
+  closeIdeas();
+  setActiveTab('wallpaper');
+  haptic(12);
+  if (thenHero) {
+    composeState.template = 'hero';
+    openCompose('wallpaper');
+  } else showToast(`“${idea.name}” applied — change anything you like`);
+}
+
+const ideasOverlay = document.getElementById('ideasOverlay');
+let ideasFilter = 'all';
+let ideasQueue = [];
+let ideasRaf = 0;
+let ideasObserver = null;
+function ideasPump() {
+  if (ideasRaf) return;
+  ideasRaf = requestAnimationFrame(() => {
+    ideasRaf = 0;
+    const t0 = performance.now();
+    while (ideasQueue.length && performance.now() - t0 < 24) {
+      const { canvas, idea } = ideasQueue.shift();
+      if (!canvas.isConnected) continue;
+      const r = canvas.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = Math.max(60, Math.round(r.width * dpr));
+      canvas.height = Math.max(80, Math.round(r.height * dpr));
+      try { wpRenderScene(canvas.getContext('2d'), canvas.width, canvas.height, 3, ideaState(idea), { bufKey: 'idea' }); } catch (e) { /* skip one bad thumb */ }
+    }
+    if (ideasQueue.length) ideasPump();
+  });
+}
+function renderIdeas() {
+  const filters = document.getElementById('ideasFilters');
+  filters.innerHTML = '';
+  IDEA_FILTERS.forEach(([id, label]) => {
+    const b = document.createElement('button');
+    b.className = 'tag-chip' + (id === ideasFilter ? ' active' : '');
+    b.textContent = label;
+    b.setAttribute('aria-pressed', id === ideasFilter ? 'true' : 'false');
+    b.addEventListener('click', () => { ideasFilter = id; renderIdeas(); document.getElementById('ideasGrid').scrollTop = 0; });
+    filters.appendChild(b);
+  });
+  const grid = document.getElementById('ideasGrid');
+  grid.innerHTML = '';
+  ideasQueue = [];
+  if (ideasObserver) ideasObserver.disconnect();
+  ideasObserver = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+    entries.forEach(en => {
+      if (!en.isIntersecting) return;
+      ideasObserver.unobserve(en.target);
+      ideasQueue.push({ canvas: en.target, idea: en.target._idea });
+      ideasPump();
+    });
+  }, { root: grid, rootMargin: '200px' }) : null;
+  const list = ideaList().filter(i => ideasFilter === 'all' ? !i.tags.includes('classic') : i.tags.includes(ideasFilter));
+  list.forEach(idea => {
+    const card = document.createElement('div');
+    card.className = 'idea-card';
+    const pro = ideaIsPro(idea);
+    const live = !!(WP_STYLE_MAP[idea.pattern] && WP_STYLE_MAP[idea.pattern].cat === 'shader');
+    card.innerHTML = `<button class="idea-apply" aria-label="Use ${idea.name}"><canvas aria-hidden="true"></canvas>${live ? '<span class="idea-badge">Live</span>' : ''}${pro ? '<span class="idea-badge pro">⭐ Pro</span>' : ''}</button>
+      <div class="idea-meta"><span class="idea-name"></span><span class="idea-what"></span></div>`;
+    card.querySelector('.idea-name').textContent = idea.name;
+    card.querySelector('.idea-what').textContent = ideaWhat(idea);
+    card.querySelector('.idea-apply').addEventListener('click', () => applyIdea(idea, false));
+    if (idea.tags.includes('web')) {
+      const h = document.createElement('button');
+      h.className = 'btn btn-sm idea-hero';
+      h.textContent = '✎ Make a hero';
+      h.addEventListener('click', () => applyIdea(idea, true));
+      card.querySelector('.idea-meta').appendChild(h);
+    }
+    const canvas = card.querySelector('canvas');
+    canvas._idea = idea;
+    grid.appendChild(card);
+    if (ideasObserver) ideasObserver.observe(canvas);
+    else { ideasQueue.push({ canvas, idea }); }
+  });
+  ideasPump();
+}
+function openIdeas() {
+  ideasOverlay.classList.add('open');
+  renderIdeas();
+}
+function closeIdeas() { ideasOverlay.classList.remove('open'); }
+document.querySelectorAll('[data-open-ideas]').forEach(b => b.addEventListener('click', openIdeas));
+document.getElementById('btnCloseIdeas').addEventListener('click', closeIdeas);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ideasOverlay.classList.contains('open')) closeIdeas(); });
+
 
 const qrOverlay = document.getElementById('qrOverlay');
 const qrCodeBox = document.getElementById('qrCodeBox');
@@ -7656,6 +8935,9 @@ const COMMANDS = [
   { icon: '🎨', label: 'Switch to Mesh Studio', hint: '3', action: () => setActiveTab('mesh') },
   { icon: '🎨', label: 'Switch to Wallpaper Studio', hint: '4', action: () => setActiveTab('wallpaper') },
   { icon: '🎨', label: 'Switch to Image Extract', hint: '5', action: () => setActiveTab('image') },
+  { icon: '✦', label: 'Browse ideas — finished looks', action: () => openIdeas() },
+  { icon: '✎', label: 'Design a hero, ad or App Store shot', action: () => openCompose(['gradient', 'mesh', 'wallpaper'].includes(activeTab) ? activeTab : 'wallpaper') },
+  { icon: '</>', label: 'Get code for this wallpaper', action: () => { setActiveTab('wallpaper'); openCodeExport(); } },
   {
     icon: '🎲', label: 'Randomize current studio', hint: 'Space', action: () => {
       if (activeTab === 'palette') generatePalette();

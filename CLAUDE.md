@@ -272,3 +272,35 @@ put it in links or storage; `normalizeWallpaperState` drops back to
 When inserting CSS with a script, anchor on a unique full line —
 `.toast {` also matches inside `[data-theme="outline"] .toast {`, which
 once broke the whole Outline theme.
+
+### Layers, touch reactions, code export, Design, Ideas
+
+- New effect layers (`wpLightRays`, `wpParticles`, `wpPatternOverlay`,
+  `wpTextOverlay`, wave displacement in the GL post shader) are all
+  pure functions of seed and time, like the styles. `FX_CHIPS` entries
+  carry a `group` (light / surface / look / add) that `syncFxPanel`
+  uses for its rows.
+- `wpLerpColor` and `wpPaletteAt` return `rgb()` strings, not hex.
+  `wpHexToRgba` only parses hex and silently turns anything else into
+  black — build a hex yourself before passing a blended color to it.
+- Touch reactions (`WPGL_TOUCH`, `drawWallpaperTouch`) are preview-only
+  and never reach PNG/video exports.
+- Get code (`wpCodeFor`) only emits live HTML/React for Signature
+  (shader) styles; everything else gets a CSS approximation.
+- Design (`composeRender`) draws the background at canvas pixels, then
+  scales to template units (`COMPOSE_TEMPLATES`) for the text, so the
+  preview and the full-size PNG lay out identically. Text color and
+  button contrast come from sampling what is actually under the text.
+- Ideas (`IDEAS`) render with `ideaState`, which deliberately skips
+  `normalizeWallpaperState` so Pro looks still preview for free users;
+  `applyIdea` is where the Pro check happens.
+- Full-screen overlays: `.fullscreen-overlay` sets a black background
+  and centering, so overlay-specific rules must out-rank it
+  (`.fullscreen-overlay.ideas-overlay`) or come after it. Design and
+  Ideas sit at z-index 1100, the paywall (`#proOverlay`) at 1200 and
+  toasts at 1300 — anything that can open from inside an overlay must
+  sit above it. Studio keyboard shortcuts are ignored while one is open.
+- A grid of cards with `overflow: hidden` can collapse its rows to
+  nothing in a fixed-height scroller (a scroll container's automatic
+  minimum size is 0). Use `grid-auto-rows: max-content`, and clip inside
+  the card instead of on it.
