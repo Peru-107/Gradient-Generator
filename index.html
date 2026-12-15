@@ -581,12 +581,37 @@
             <div class="wp-field">
               <span class="wp-save-label">Touch effect</span>
               <select id="wallpaperTouchFx" class="select" aria-label="Touch effect">
-                <option value="lens">Liquid lens</option>
-                <option value="swirl">Swirl</option>
-                <option value="spot">Spotlight</option>
-                <option value="water">Water rings</option>
+                <optgroup label="Bend">
+                  <option value="lens">Liquid lens</option>
+                  <option value="glasslens">Glass lens</option>
+                  <option value="swirl">Swirl</option>
+                  <option value="blackhole">Black hole</option>
+                  <option value="repel">Repel</option>
+                  <option value="push">Push</option>
+                </optgroup>
+                <optgroup label="Light">
+                  <option value="spot">Spotlight</option>
+                  <option value="prism">Prism</option>
+                  <option value="xray">X-ray</option>
+                  <option value="comet">Comet trail</option>
+                </optgroup>
+                <optgroup label="Break">
+                  <option value="water">Water rings</option>
+                  <option value="shockwave">Shockwave</option>
+                  <option value="shards">Shards</option>
+                  <option value="pixels">Pixels</option>
+                  <option value="glitch">Glitch</option>
+                </optgroup>
                 <option value="off">Off</option>
               </select>
+            </div>
+            <div class="wp-param">
+              <label class="control-label-row wp-param-label" for="wallpaperTouchStrength"><span>Strength</span><span id="wallpaperTouchStrengthValue" class="control-value">50</span></label>
+              <input type="range" id="wallpaperTouchStrength" min="0" max="100" value="50" class="slider">
+            </div>
+            <div class="wp-param">
+              <label class="control-label-row wp-param-label" for="wallpaperTouchSize"><span>Size</span><span id="wallpaperTouchSizeValue" class="control-value">50</span></label>
+              <input type="range" id="wallpaperTouchSize" min="0" max="100" value="50" class="slider">
             </div>
             <label class="control-label-row wp-toggle"><span>Tap for ripples</span>
               <label class="oklch-switch"><input type="checkbox" id="wallpaperTapRipple" checked><span></span></label>
